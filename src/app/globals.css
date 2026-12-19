@@ -1,0 +1,129 @@
+@import "tailwindcss";
+
+/* Class-based dark mode: <html class="dark"> is set before paint by the inline theme script. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Design tokens: see DESIGN.md. Components use only these semantic names
+ * (bg-surface, text-muted, border-line …), never raw palette colours, so both
+ * themes come from a single set of class names.
+ * Every text/background pair is checked at WCAG AA (≥ 4.5:1) and input borders at ≥ 3:1.
+ */
+:root {
+  --bg: #f7f6f3; /* warm paper */
+  --surface: #ffffff;
+  --surface-2: #f0eee9;
+  --line: #e3e0d9; /* dividers, card borders */
+  --line-strong: #8a857b; /* form control borders (3.7:1) */
+  --fg: #1c1b19; /* ink */
+  --muted: #5c5850; /* secondary text (7.1:1) */
+  --subtle: #6f6b63; /* tertiary text (5.3:1) */
+  --ink: #1c1b19; /* primary button */
+  --ink-fg: #fafaf8;
+  --ink-hover: #3a3833;
+  --accent: #b43c0a; /* the single accent: links, focus, chart */
+  --accent-soft: #fbeee6;
+  --danger: #b42318;
+  --danger-soft: #fdecea;
+  --chart-grid: #e3e0d9;
+}
+
+.dark {
+  --bg: #121211;
+  --surface: #1a1918;
+  --surface-2: #232220;
+  --line: #2f2d2a;
+  --line-strong: #6f6a62;
+  --fg: #edece9;
+  --muted: #aaa59c;
+  --subtle: #8f8a81;
+  --ink: #edece9;
+  --ink-fg: #161615;
+  --ink-hover: #d4d2cd;
+  --accent: #fb923c;
+  --accent-soft: #3a2415;
+  --danger: #f97066;
+  --danger-soft: #3b1715;
+  --chart-grid: #2f2d2a;
+}
+
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-bricolage), var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-ink: var(--ink);
+  --color-ink-fg: var(--ink-fg);
+  --color-ink-hover: var(--ink-hover);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+}
+
+/* One focus style everywhere: 2px accent outline, offset so it never hides content. */
+@utility focus-ring {
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+html {
+  color-scheme: light;
+}
+html.dark {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.toast-in {
+  animation: rise-in 160ms ease-out;
+}
+
+dialog[open] {
+  animation: rise-in 140ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-in,
+  dialog[open] {
+    animation: none;
+  }
+  * {
+    transition: none !important;
+  }
+}

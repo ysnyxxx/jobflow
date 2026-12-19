@@ -1,0 +1,116 @@
+'use client';
+
+import Link from 'next/link';
+import { useParams, useRouter } from 'next/navigation';
+import { useState } from 'react';
+import { ArrowLeft, ExternalLink, FileQuestion, Trash2 } from 'lucide-react';
+import { formatDate } from '@/lib/status';
+import { JobForm } from './JobModal';
+import { useJobs } from './Providers';
+import { EmptyState, ScoreBadge, Skeleton, StatusBadge, btnDanger, btnSecondary } from './ui';
+
+export function JobDetailSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading application" className="mx-auto max-w-3xl space-y-4">
+      <Skeleton className="h-5 w-24" />
+      <Skeleton className="h-10 w-2/3" />
+      <Skeleton className="h-96 w-full" />
+    </div>
+  );
+}
+
+export default function JobDetail() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const { jobs, state, updateJob, deleteJob } = useJobs();
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  if (state === 'loading') return <JobDetailSkeleton />;
+
+  const job = jobs.find((j) => j.id === id);
+  if (!job) {
+    return (
+      <div className="mx-auto max-w-3xl">
+        <EmptyState icon={<FileQuestion className="h-5 w-5" aria-hidden />} title="Application not found">
+          <p>It may have been deleted.</p>
+          <Link href="/board" className={`${btnSecondary} mt-4`}>
+            Back to board
+          </Link>
+        </EmptyState>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-5">
+      <Link href="/board" className="inline-flex items-center gap-1 rounded text-sm font-medium text-muted hover:text-fg focus-ring">
+        <ArrowLeft className="h-4 w-4" aria-hidden /> Back to board
+      </Link>
+
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <p className="text-sm font-medium uppercase tracking-wide text-subtle">{job.company}</p>
+          <h1 className="font-display text-3xl font-semibold tracking-tight">{job.role}</h1>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-subtle">
+            <StatusBadge status={job.status} />
+            <ScoreBadge score={job.score} />
+            <span>Updated {formatDate(job.updatedAt)}</span>
+          </div>
+        </div>
+        {job.url && (
+          <a href={job.url} target="_blank" rel="noopener noreferrer" className={btnSecondary}>
+            <ExternalLink className="h-4 w-4" aria-hidden /> Open job posting
+          </a>
+        )}
+      </header>
+
+      <section aria-label="Edit application" className="rounded-lg border border-line bg-surface p-4 sm:p-6">
+        <JobForm
+          key={job.updatedAt}
+          initial={job}
+          submitLabel="Save changes"
+          notesRows={8}
+          onSubmit={(input) => updateJob(job.id, input)}
+        />
+      </section>
+
+      <section aria-labelledby="danger-h" className="rounded-lg border border-line bg-surface p-4 sm:p-6">
+        <h2 id="danger-h" className="font-display text-lg font-semibold">
+          Delete application
+        </h2>
+        {!confirming ? (
+          <div className="mt-2 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-muted">Removes this record permanently.</p>
+            <button type="button" className={btnSecondary} onClick={() => setConfirming(true)}>
+              <Trash2 className="h-4 w-4" aria-hidden /> Delete…
+            </button>
+          </div>
+        ) : (
+          <div role="alertdialog" aria-labelledby="confirm-h" className="mt-2 flex flex-col gap-3 rounded-lg bg-danger-soft p-3 sm:flex-row sm:items-center sm:justify-between">
+            <p id="confirm-h" className="text-sm text-danger">
+              Delete <strong>{job.role}</strong> at <strong>{job.company}</strong>? This cannot be undone.
+            </p>
+            <div className="flex gap-2">
+              <button type="button" className={btnSecondary} onClick={() => setConfirming(false)} autoFocus>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={btnDanger}
+                disabled={deleting}
+                onClick={async () => {
+                  setDeleting(true);
+                  if (await deleteJob(job.id)) router.push('/board');
+                  else setDeleting(false);
+                }}
+              >
+                {deleting ? 'Deleting…' : 'Yes, delete'}
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

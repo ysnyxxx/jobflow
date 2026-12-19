@@ -1,0 +1,284 @@
+'use client';
+
+import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut as fbSignOut } from 'firebase/auth';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { getFirebase, isFirebaseConfigured } from '@/lib/firebase';
+import { buildJob, createFirestoreRepository, createLocalRepository, type JobRepository } from '@/lib/jobService';
+import { mergeImportedJobs, type MergeResult } from '@/lib/csv';
+import { createSampleJobs } from '@/lib/mockData';
+import type { JobApplication, JobInput, JobStatus } from '@/types/job';
+import { ToastProvider, useToast } from './Toast';
+
+const DEMO_FLAG_KEY = 'jobflow:demo-mode';
+
+export type SessionState = 'loading' | 'signed-out' | 'ready';
+
+export interface SessionUser {
+  name: string;
+  email: string | null;
+  photoURL: string | null;
+}
+
+interface JobsContextValue {
+  /** 'signed-out' only happens when Firebase is configured and the user has not chosen demo mode. */
+  state: SessionState;
+  mode: 'local' | 'firestore';
+  firebaseEnabled: boolean;
+  user: SessionUser | null;
+  jobs: JobApplication[];
+  loadError: string | null;
+  signIn: () => Promise<void>;
+  signOut: () => Promise<void>;
+  enterDemo: () => void;
+  reload: () => Promise<void>;
+  addJob: (input: JobInput) => Promise<JobApplication | null>;
+  updateJob: (id: string, input: JobInput) => Promise<boolean>;
+  setStatus: (id: string, status: JobStatus) => Promise<boolean>;
+  deleteJob: (id: string) => Promise<boolean>;
+  importJobs: (rows: JobInput[]) => Promise<MergeResult | null>;
+  loadSampleData: () => Promise<void>;
+}
+
+const JobsContext = createContext<JobsContextValue | null>(null);
+
+function JobsProvider({ children }: { children: ReactNode }) {
+  const { notify } = useToast();
+  const [state, setState] = useState<SessionState>('loading');
+  const [user, setUser] = useState<SessionUser | null>(null);
+  // Without Firebase the local repository is known up front; with Firebase we wait for the auth state.
+  const [repo, setRepo] = useState<JobRepository | null>(() => (isFirebaseConfigured ? null : createLocalRepository()));
+  const [jobs, setJobs] = useState<JobApplication[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const jobsRef = useRef(jobs);
+  useEffect(() => {
+    jobsRef.current = jobs;
+  }, [jobs]);
+
+  // Pick the repository: Firestore for a signed-in user, otherwise localStorage.
+  useEffect(() => {
+    const fb = getFirebase();
+    if (!fb) return;
+    return onAuthStateChanged(fb.auth, (u) => {
+      setState('loading');
+      if (u) {
+        window.localStorage.removeItem(DEMO_FLAG_KEY);
+        setUser({ name: u.displayName ?? u.email ?? 'Signed in', email: u.email, photoURL: u.photoURL });
+        setRepo(createFirestoreRepository(fb.db, u.uid));
+      } else {
+        setUser(null);
+        if (window.localStorage.getItem(DEMO_FLAG_KEY) === '1') {
+          setRepo(createLocalRepository());
+        } else {
+          setRepo(null);
+          setJobs([]);
+          setState('signed-out');
+        }
+      }
+    });
+  }, []);
+
+  const load = useCallback(async (r: JobRepository) => {
+    try {
+      setJobs(await r.list());
+      setLoadError(null);
+    } catch (err) {
+      console.error(err);
+      setLoadError(err instanceof Error ? err.message : 'Could not load applications.');
+    }
+    setState('ready');
+  }, []);
+
+  // Load whenever the active repository changes.
+  useEffect(() => {
+    if (!repo) return;
+    let cancelled = false;
+    repo.list().then(
+      (list) => {
+        if (cancelled) return;
+        setJobs(list);
+        setLoadError(null);
+        setState('ready');
+      },
+      (err: unknown) => {
+        if (cancelled) return;
+        console.error(err);
+        setLoadError(err instanceof Error ? err.message : 'Could not load applications.');
+        setState('ready');
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [repo]);
+
+  const reload = useCallback(async () => {
+    if (!repo) return;
+    setState('loading');
+    await load(repo);
+  }, [repo, load]);
+
+  const signIn = useCallback(async () => {
+    const fb = getFirebase();
+    if (!fb) return;
+    try {
+      await signInWithPopup(fb.auth, new GoogleAuthProvider());
+      notify('Signed in. Your applications sync to the cloud.');
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        notify('Sign-in failed. Check that Google sign-in is enabled in Firebase.', 'error');
+      }
+    }
+  }, [notify]);
+
+  const enterDemo = useCallback(() => {
+    window.localStorage.setItem(DEMO_FLAG_KEY, '1');
+    setState('loading');
+    setRepo(createLocalRepository());
+    notify('Demo mode: data is stored only in this browser.', 'info');
+  }, [notify]);
+
+  const signOut = useCallback(async () => {
+    window.localStorage.removeItem(DEMO_FLAG_KEY);
+    const fb = getFirebase();
+    if (fb?.auth.currentUser) {
+      await fbSignOut(fb.auth);
+    } else if (fb) {
+      setRepo(null);
+      setJobs([]);
+      setState('signed-out');
+    }
+  }, []);
+
+  const guard = useCallback(
+    async (action: () => Promise<void>, failMsg: string): Promise<boolean> => {
+      if (!repo) return false;
+      try {
+        await action();
+        return true;
+      } catch (err) {
+        console.error(err);
+        notify(failMsg, 'error');
+        return false;
+      }
+    },
+    [repo, notify],
+  );
+
+  const addJob = useCallback(
+    async (input: JobInput) => {
+      const job = buildJob(input);
+      const ok = await guard(async () => {
+        await repo!.save(job);
+        setJobs((js) => [...js, job]);
+      }, 'Could not save the application.');
+      if (ok) notify(`Added ${job.role} at ${job.company}.`);
+      return ok ? job : null;
+    },
+    [guard, notify, repo],
+  );
+
+  const updateJob = useCallback(
+    async (id: string, input: JobInput) => {
+      const job = buildJob(input, id);
+      const ok = await guard(async () => {
+        await repo!.save(job);
+        setJobs((js) => js.map((j) => (j.id === id ? job : j)));
+      }, 'Could not save changes.');
+      if (ok) notify('Changes saved.');
+      return ok;
+    },
+    [guard, notify, repo],
+  );
+
+  const setStatus = useCallback(
+    async (id: string, status: JobStatus) => {
+      const current = jobsRef.current.find((j) => j.id === id);
+      if (!current || current.status === status) return false;
+      const job: JobApplication = { ...current, status, updatedAt: new Date().toISOString() };
+      const ok = await guard(async () => {
+        await repo!.save(job);
+        setJobs((js) => js.map((j) => (j.id === id ? job : j)));
+      }, 'Could not update the status.');
+      if (ok) notify(`${current.company} moved to ${status}.`);
+      return ok;
+    },
+    [guard, notify, repo],
+  );
+
+  const deleteJob = useCallback(
+    async (id: string) => {
+      const current = jobsRef.current.find((j) => j.id === id);
+      const ok = await guard(async () => {
+        await repo!.remove(id);
+        setJobs((js) => js.filter((j) => j.id !== id));
+      }, 'Could not delete the application.');
+      if (ok) notify(current ? `Deleted ${current.role} at ${current.company}.` : 'Application deleted.');
+      return ok;
+    },
+    [guard, notify, repo],
+  );
+
+  const importJobs = useCallback(
+    async (rows: JobInput[]) => {
+      const result = mergeImportedJobs(jobsRef.current, rows);
+      const ok = await guard(async () => {
+        if (result.toSave.length) await repo!.saveMany(result.toSave);
+        const byId = new Map(jobsRef.current.map((j) => [j.id, j]));
+        for (const j of result.toSave) byId.set(j.id, j);
+        setJobs([...byId.values()]);
+      }, 'Import failed. No changes were saved.');
+      return ok ? result : null;
+    },
+    [guard, repo],
+  );
+
+  const loadSampleData = useCallback(async () => {
+    const samples = createSampleJobs();
+    const ok = await guard(async () => {
+      await repo!.saveMany(samples);
+      const byId = new Map(jobsRef.current.map((j) => [j.id, j]));
+      for (const j of samples) byId.set(j.id, j);
+      setJobs([...byId.values()]);
+    }, 'Could not load sample data.');
+    if (ok) notify(`Loaded ${samples.length} sample applications.`);
+  }, [guard, notify, repo]);
+
+  const value = useMemo<JobsContextValue>(
+    () => ({
+      state,
+      mode: repo?.kind ?? 'local',
+      firebaseEnabled: isFirebaseConfigured,
+      user,
+      jobs,
+      loadError,
+      signIn,
+      signOut,
+      enterDemo,
+      reload,
+      addJob,
+      updateJob,
+      setStatus,
+      deleteJob,
+      importJobs,
+      loadSampleData,
+    }),
+    [state, repo, user, jobs, loadError, signIn, signOut, enterDemo, reload, addJob, updateJob, setStatus, deleteJob, importJobs, loadSampleData],
+  );
+
+  return <JobsContext.Provider value={value}>{children}</JobsContext.Provider>;
+}
+
+export function Providers({ children }: { children: ReactNode }) {
+  return (
+    <ToastProvider>
+      <JobsProvider>{children}</JobsProvider>
+    </ToastProvider>
+  );
+}
+
+export function useJobs(): JobsContextValue {
+  const ctx = useContext(JobsContext);
+  if (!ctx) throw new Error('useJobs must be used inside <Providers>');
+  return ctx;
+}

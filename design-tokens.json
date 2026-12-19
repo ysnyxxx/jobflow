@@ -1,0 +1,61 @@
+{
+  "$description": "JobFlow design tokens. Source of truth for src/app/globals.css (CSS custom properties) and the chart colours in src/components/StatusChart.tsx.",
+  "color": {
+    "light": {
+      "bg": { "value": "#f7f6f3", "role": "Page background (warm paper)" },
+      "surface": { "value": "#ffffff", "role": "Cards, panels, inputs" },
+      "surface-2": { "value": "#f0eee9", "role": "Board columns, table header, hover fill" },
+      "line": { "value": "#e3e0d9", "role": "Dividers and card borders (decorative)" },
+      "line-strong": { "value": "#8a857b", "role": "Form control borders", "contrast": "3.67:1 on surface" },
+      "fg": { "value": "#1c1b19", "role": "Primary text (ink)", "contrast": "17.2:1 on surface" },
+      "muted": { "value": "#5c5850", "role": "Secondary text", "contrast": "7.1:1 on surface" },
+      "subtle": { "value": "#6f6b63", "role": "Tertiary text, placeholders", "contrast": "5.3:1 on surface, 4.6:1 on surface-2" },
+      "ink": { "value": "#1c1b19", "role": "Primary button fill" },
+      "ink-fg": { "value": "#fafaf8", "role": "Text on ink", "contrast": "16.5:1" },
+      "accent": { "value": "#b43c0a", "role": "Links, focus ring, chart, brand mark", "contrast": "5.9:1 on surface" },
+      "danger": { "value": "#b42318", "role": "Destructive actions and errors" }
+    },
+    "dark": {
+      "bg": { "value": "#121211" },
+      "surface": { "value": "#1a1918" },
+      "surface-2": { "value": "#232220" },
+      "line": { "value": "#2f2d2a" },
+      "line-strong": { "value": "#6f6a62", "contrast": "3.27:1 on surface" },
+      "fg": { "value": "#edece9", "contrast": "14.9:1 on surface" },
+      "muted": { "value": "#aaa59c", "contrast": "7.2:1 on surface" },
+      "subtle": { "value": "#8f8a81", "contrast": "5.1:1 on surface" },
+      "ink": { "value": "#edece9" },
+      "ink-fg": { "value": "#161615", "contrast": "15.3:1" },
+      "accent": { "value": "#fb923c", "contrast": "7.8:1 on surface" },
+      "danger": { "value": "#f97066" }
+    },
+    "status": {
+      "$note": "Identity colours, fixed per status and always shown with the label. Light: 50 tint / 700-800 text; dark: 500 at 15% / 300 text.",
+      "To Apply": "stone",
+      "Applied": "sky",
+      "Assessment": "violet",
+      "Interview": "amber",
+      "Offer": "emerald",
+      "On Hold": "cyan",
+      "Rejected": "rose"
+    }
+  },
+  "font": {
+    "display": { "value": "Bricolage Grotesque", "use": "Page titles, section headings, KPI numbers" },
+    "body": { "value": "Inter", "use": "All other UI text" },
+    "mono": { "value": "JetBrains Mono", "use": "Req IDs, scores, counts" }
+  },
+  "fontSize": {
+    "xs": "12px", "sm": "14px", "base": "16px", "lg": "18px", "xl": "20px", "3xl": "30px", "4xl": "36px"
+  },
+  "space": { "$note": "4px grid; Tailwind steps 1, 2, 3, 4, 6, 8", "unit": "4px" },
+  "radius": {
+    "sm": { "value": "4px", "use": "Badges, segmented-control items" },
+    "md": { "value": "6px", "use": "Buttons, inputs, chips" },
+    "lg": { "value": "8px", "use": "Cards, panels, dialog" },
+    "full": { "value": "9999px", "use": "Status pills and dots only" }
+  },
+  "control": { "height": { "sm": "28px", "md": "32px", "lg": "36px" }, "minTarget": "24px" },
+  "shadow": { "overlay": "Tailwind shadow-lg / shadow-xl, used only on toasts, tooltips and the dialog" },
+  "motion": { "duration": "140–160ms ease-out", "use": "Toast and dialog entrance only; disabled under prefers-reduced-motion" }
+}

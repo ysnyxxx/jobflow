@@ -1,0 +1,20 @@
+rules_version = '2';
+
+// Each signed-in user can read and write only their own applications: users/{uid}/jobs/{jobId}
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/jobs/{jobId} {
+      allow read, delete: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.company is string && request.resource.data.company.size() > 0
+        && request.resource.data.role is string && request.resource.data.role.size() > 0
+        && request.resource.data.score is number
+        && request.resource.data.score >= 1 && request.resource.data.score <= 5
+        && request.resource.data.status in ['To Apply', 'Applied', 'Assessment', 'Interview', 'Offer', 'On Hold', 'Rejected'];
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
