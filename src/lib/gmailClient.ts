@@ -5,6 +5,8 @@ export interface GmailSyncCounts {
   updated: number;
   pendingAdded: number;
   skipped: number;
+  /** Left for the next sync (Gemini rate limit). Missing in results saved before this was added. */
+  deferred?: number;
 }
 
 export interface GmailStatusResponse {

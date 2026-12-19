@@ -12,7 +12,8 @@ import { createMockEmails } from '../../src/lib/mockEmails';
 import { createSampleJobs } from '../../src/lib/mockData';
 import type { JobApplication, PendingSuggestion } from '../../src/types/job';
 import { extractBody, type GmailEmail } from '../../src/lib/server/gmail';
-import { planInboxSync, type Parse } from '../../src/lib/server/gmailSync';
+import { createGeminiParse, GEMINI_MIN_GAP_MS, planInboxSync, type Parse } from '../../src/lib/server/gmailSync';
+import { GeminiError } from '../../src/lib/server/gemini';
 
 /*
  * Unit tests for the Auto-Track parser and matcher. They import the library code directly and
@@ -185,7 +186,7 @@ test.describe('Gmail sync planning', () => {
 
   test('skips processed message ids and counts the rest', async () => {
     const plan = await planInboxSync({ jobs, pending: [], emails: inbox, processedIds: new Set(['msg0']), parse: rules, now: NOW.toISOString() });
-    expect(plan.counts).toEqual({ checked: 5, updated: 3, pendingAdded: 1, skipped: 1 });
+    expect(plan.counts).toEqual({ checked: 5, updated: 3, pendingAdded: 1, skipped: 1, deferred: 0 });
     expect(plan.processed.map((p) => p.messageId)).toEqual(['msg1', 'msg2', 'msg3', 'msg4']);
     expect(plan.processed.find((p) => p.messageId === 'msg1')).toMatchObject({ outcome: 'updated', jobId: 'sample-5' });
     expect(plan.result.changedJobs.every((j) => j.activityLog?.at(-1)?.emailId?.startsWith('gmail-'))).toBe(true);
@@ -194,8 +195,68 @@ test.describe('Gmail sync planning', () => {
   test('a second run with everything processed changes nothing', async () => {
     const all = new Set(inbox.map((e) => e.messageId));
     const plan = await planInboxSync({ jobs, pending: [], emails: inbox, processedIds: all, parse: rules });
-    expect(plan.counts).toEqual({ checked: 5, updated: 0, pendingAdded: 0, skipped: 5 });
+    expect(plan.counts).toEqual({ checked: 5, updated: 0, pendingAdded: 0, skipped: 5, deferred: 0 });
     expect(plan.processed).toEqual([]);
+  });
+
+  /** A fake clock: sleep() advances time instantly and records each wait. */
+  const fakeTime = () => {
+    let t = 1_000_000;
+    const waits: number[] = [];
+    return { clock: () => t, sleep: async (ms: number) => void (waits.push(ms), (t += ms)), waits };
+  };
+  const parsedOk = (email: { subject: string; from: string; body: string }) => parseEmailWithRules(email, NOW);
+
+  test('Gemini calls are spaced under the free-tier limit', async () => {
+    const time = fakeTime();
+    const parse = createGeminiParse({ ...time, configured: () => true, gemini: async (e) => parsedOk(e) });
+    for (const e of inbox.slice(0, 3)) expect((await parse(e)).parser).toBe('gemini');
+    // The first call may run at once; each later one waits the remaining part of the 4.2 s gap.
+    expect(time.waits.slice(-2)).toEqual([GEMINI_MIN_GAP_MS, GEMINI_MIN_GAP_MS]);
+  });
+
+  test('a 429 waits as long as Google asks, then retries with Gemini', async () => {
+    const time = fakeTime();
+    let calls = 0;
+    const parse = createGeminiParse({
+      ...time,
+      configured: () => true,
+      gemini: async (e) => {
+        if (++calls === 1) throw new GeminiError('rate limited', 429, 40_000);
+        return parsedOk(e);
+      },
+    });
+    expect((await parse(inbox[0])).parser).toBe('gemini');
+    expect(time.waits).toContain(40_000);
+  });
+
+  test('when Gemini stays busy past the time budget, emails are deferred, not parsed by rules or marked processed', async () => {
+    const time = fakeTime();
+    const parse = createGeminiParse({
+      ...time,
+      deadline: time.clock() + 30_000,
+      configured: () => true,
+      gemini: async () => {
+        throw new GeminiError('rate limited', 429, 40_000);
+      },
+    });
+    const plan = await planInboxSync({ jobs, pending: [], emails: inbox, processedIds: new Set(), parse, now: NOW.toISOString() });
+    expect(plan.counts).toMatchObject({ checked: 5, updated: 0, pendingAdded: 0, deferred: 5 });
+    expect(plan.processed).toEqual([]);
+  });
+
+  test('a permanent Gemini failure (no credit, unknown model) falls back to rules', async () => {
+    const time = fakeTime();
+    for (const status of [402, 404, 400]) {
+      const parse = createGeminiParse({ ...time, configured: () => true, gemini: async () => {
+        throw new GeminiError('nope', status);
+      } });
+      expect((await parse(inbox[0])).parser).toBe('rules');
+    }
+    const noKey = createGeminiParse({ ...time, configured: () => false, gemini: async () => {
+      throw new Error('must not be called');
+    } });
+    expect((await noKey(inbox[0])).parser).toBe('rules');
   });
 
   test('extracts plain text from HTML-only emails', () => {

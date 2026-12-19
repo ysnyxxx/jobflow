@@ -100,7 +100,7 @@ npm run dev          # http://localhost:3000 (runs in demo mode with no setup)
 | `NEXT_PUBLIC_FIREBASE_APP_ID` | App ID |
 | `NEXT_PUBLIC_DATA_MODE` | Optional. `local` forces demo mode even when Firebase keys are set |
 | `GEMINI_API_KEY` | Optional, **server-only**. Enables the Gemini parser for signed-in users |
-| `GEMINI_MODEL` | Optional. Defaults to `gemini-2.5-flash` |
+| `GEMINI_MODEL` | Optional. Defaults to `gemini-3.5-flash-lite` |
 | `GEMINI_ALLOWED_EMAILS` | Optional, recommended on a public site. Comma-separated accounts allowed to use Gemini |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Phase 2. Google OAuth client for Gmail read-only access |
 | `GOOGLE_REDIRECT_URI` | Phase 2. `<site>/api/gmail/callback`, registered on the OAuth client |
@@ -119,7 +119,7 @@ Auto-Track turns recruiting emails into status updates, so the board stays curre
 Gmail (read-only) ──► Vercel Cron 9:00 AM MYT / "Sync now" ──► /api/sync-emails ─┐  Phase 2
 Pasted email / Simulate email sync (Sync Center) ──► /api/parse-email ┤      Phase 1 (live)
                                                                       ▼
-                                       Gemini 2.5 Flash, JSON schema output
+                                       Gemini 3.5 Flash-Lite, JSON schema output
                                        (fallback: rule-based keyword parser)
                                                                       ▼
                                   autoTrackService: match by Req ID → company + role → company

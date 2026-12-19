@@ -9,7 +9,7 @@ import { useToast } from './Toast';
 import { Panel, btnGhost, btnPrimary } from './ui';
 
 function countsText(c: GmailSyncCounts): string {
-  return `${c.checked} checked · ${c.updated} updated · ${c.pendingAdded} new`;
+  return `${c.checked} checked · ${c.updated} updated · ${c.pendingAdded} new${c.deferred ? ` · ${c.deferred} left for next sync` : ''}`;
 }
 
 function Heading({ connected }: { connected?: boolean }) {

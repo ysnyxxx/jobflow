@@ -11,8 +11,12 @@ export const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
 export const OAUTH_ENV = ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REDIRECT_URI'] as const;
 
 /** Likely recruiting emails from the last 3 days, without promotions or social noise. */
-export const GMAIL_QUERY =
-  'newer_than:3d -category:promotions -category:social (application OR applying OR interview OR assessment OR "coding test" OR offer OR unfortunately OR recruiter OR careers OR hackerrank OR codility)';
+/** Likely recruiting emails from the last `days` days (promotions and social excluded). */
+export function gmailQuery(days = 3): string {
+  return `newer_than:${days}d -category:promotions -category:social (application OR applying OR interview OR assessment OR "coding test" OR offer OR unfortunately OR recruiter OR careers OR hackerrank OR codility)`;
+}
+
+export const GMAIL_QUERY = gmailQuery(3);
 export const MAX_EMAILS_PER_RUN = 20;
 
 export function missingOAuthEnv(): string[] {

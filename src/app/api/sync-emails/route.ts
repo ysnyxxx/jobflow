@@ -48,7 +48,7 @@ export async function GET(request: Request) {
     return serverError(err, 'Could not list Gmail connections');
   }
   const results: Record<string, UserSyncResult> = {};
-  const total: SyncCounts = { checked: 0, updated: 0, pendingAdded: 0, skipped: 0 };
+  const total: SyncCounts = { checked: 0, updated: 0, pendingAdded: 0, skipped: 0, deferred: 0 };
   for (const doc of users.docs) {
     try {
       const r = await syncUserGmail(db, doc.id);

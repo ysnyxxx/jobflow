@@ -6,7 +6,7 @@ import { JOB_PLATFORMS, normalizeJobFields } from '@/lib/jobFields';
  * https://ai.google.dev/gemini-api/docs/structured-output
  */
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 export function geminiModel(): string {
   return process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
@@ -84,26 +84,60 @@ export function sanitizeParsed(raw: unknown): ParsedEmail {
   };
 }
 
-export class GeminiError extends Error {}
+export class GeminiError extends Error {
+  constructor(
+    message: string,
+    /** HTTP status from the Gemini API, when there was a response. */
+    readonly status?: number,
+    /** How long Google asks us to wait before retrying (RetryInfo), in ms. */
+    readonly retryAfterMs?: number,
+  ) {
+    super(message);
+    this.name = 'GeminiError';
+  }
+
+  /** A rate limit, overload or timeout: retrying later can succeed. */
+  get transient(): boolean {
+    return this.status === 429 || this.status === 500 || this.status === 503 || this.status === 504;
+  }
+}
+
+/** "40s" / "1.5s" from Google's RetryInfo, in ms. */
+function retryDelayMs(body: string): number | undefined {
+  try {
+    const details = (JSON.parse(body) as { error?: { details?: { '@type'?: string; retryDelay?: string }[] } }).error?.details ?? [];
+    const delay = details.find((d) => d['@type']?.includes('RetryInfo'))?.retryDelay;
+    const seconds = delay ? parseFloat(delay) : NaN;
+    return Number.isFinite(seconds) ? Math.ceil(seconds * 1000) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export async function parseEmailWithGemini(email: EmailInput, now: Date = new Date()): Promise<ParsedEmail> {
   const key = process.env.GEMINI_API_KEY?.trim();
   if (!key) throw new GeminiError('GEMINI_API_KEY is not set');
 
   const text = `From: ${email.from.slice(0, MAX.from)}\nSubject: ${email.subject.slice(0, MAX.subject)}\n\n${email.body.slice(0, MAX.body)}`;
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel())}:generateContent`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: instructions(now.toISOString().slice(0, 10)) }] },
-      contents: [{ role: 'user', parts: [{ text }] }],
-      generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: RESPONSE_SCHEMA },
-    }),
-    signal: AbortSignal.timeout(20_000),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel())}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: instructions(now.toISOString().slice(0, 10)) }] },
+        contents: [{ role: 'user', parts: [{ text }] }],
+        generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: RESPONSE_SCHEMA },
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (err) {
+    // Timeout or network failure: worth retrying later.
+    throw new GeminiError(`Gemini request failed: ${err instanceof Error ? err.message : String(err)}`, 504);
+  }
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
-    throw new GeminiError(`Gemini API ${res.status}: ${detail.slice(0, 200)}`);
+    throw new GeminiError(`Gemini API ${res.status}: ${detail.slice(0, 200)}`, res.status, retryDelayMs(detail));
   }
   const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
   const out = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('');
