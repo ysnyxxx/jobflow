@@ -42,6 +42,15 @@ export default defineConfig({
         url: baseURL,
         timeout: 240_000,
         reuseExistingServer: !process.env.CI,
-        env: { NEXT_PUBLIC_DATA_MODE: 'local' },
+        // Demo mode, and no real secrets: process env wins over .env.local, so blank values keep the
+        // tests away from your Firestore, Gmail and Gemini quota even when .env.local has them.
+        env: {
+          NEXT_PUBLIC_DATA_MODE: 'local',
+          GEMINI_API_KEY: '',
+          GOOGLE_CLIENT_ID: '',
+          GOOGLE_CLIENT_SECRET: '',
+          FIREBASE_PRIVATE_KEY: '',
+          CRON_SECRET: '',
+        },
       },
 });

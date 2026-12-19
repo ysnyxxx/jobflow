@@ -45,4 +45,5 @@ export const CALLBACK_MESSAGES: Record<string, { text: string; kind: 'success' |
   invalid: { text: 'Invalid response from Google. Try Connect Gmail again.', kind: 'error' },
   failed: { text: 'Google did not return access. Try Connect Gmail again.', kind: 'error' },
   not_configured: { text: 'Gmail sync is not configured on this server.', kind: 'error' },
+  server_error: { text: 'The server could not save the Gmail connection. Check the Firebase service account permissions.', kind: 'error' },
 };

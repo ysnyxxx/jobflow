@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
 
 /*
- * API route guards. Run against the E2E server, which may or may not have Gmail variables
- * (from .env.local), so each check accepts "not configured" or "unauthorized" but never success.
+ * API route guards. The E2E server runs with the Gmail, Firebase Admin and Gemini secrets blanked
+ * (playwright.config.ts), but each check still accepts "not configured" or "unauthorized" so it
+ * also holds against a configured server. Success is never acceptable.
  */
 
 test.describe('API routes reject unauthenticated access', () => {
@@ -32,7 +33,8 @@ test.describe('API routes reject unauthenticated access', () => {
   test('callback without a valid state goes back to the Sync Center', async ({ request }) => {
     const res = await request.get('/api/gmail/callback?code=x&state=uid.nonce', { maxRedirects: 0 });
     expect(res.status()).toBe(303);
-    expect(res.headers().location).toMatch(/\/sync\?gmail=(not_configured|expired)$/);
+    // expired = unknown state; server_error = Firestore unreachable (e.g. service account without access).
+    expect(res.headers().location).toMatch(/\/sync\?gmail=(not_configured|expired|server_error)$/);
   });
 
   test('parse-email falls back to the rule-based parser without sign-in', async ({ request }) => {

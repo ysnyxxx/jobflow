@@ -1,3 +1,4 @@
+import { connection } from 'next/server';
 import { isAllowedEmail } from '@/lib/server/auth';
 import { getAdminDb } from '@/lib/server/firebaseAdmin';
 import { exchangeCode, revokeRefreshToken } from '@/lib/server/gmail';
@@ -6,6 +7,7 @@ import { paths } from '@/lib/server/gmailSync';
 
 /** Google redirects here after consent. Every outcome returns to /sync?gmail=<result>. */
 export async function GET(request: Request) {
+  await connection(); // per-request only: never prerender this route
   const url = new URL(request.url);
   const back = (result: string) => Response.redirect(new URL(`/sync?gmail=${result}`, url.origin), 303);
 
@@ -19,8 +21,14 @@ export async function GET(request: Request) {
   // The state must match the one issued to this user in the last 10 minutes, and works once.
   const db = getAdminDb()!;
   const stateRef = db.doc(paths.oauthState(uid));
-  const state = (await stateRef.get()).data();
-  await stateRef.delete();
+  let state: FirebaseFirestore.DocumentData | undefined;
+  try {
+    state = (await stateRef.get()).data();
+    await stateRef.delete();
+  } catch (err) {
+    console.error('Gmail callback could not read Firestore (check the service account permissions):', err);
+    return back('server_error');
+  }
   if (!state || state.nonce !== nonce || typeof state.expiresAt !== 'number' || state.expiresAt < Date.now()) return back('expired');
 
   let tokens: { refreshToken: string; email: string };
@@ -36,7 +44,8 @@ export async function GET(request: Request) {
   }
 
   const now = new Date().toISOString();
-  const batch = db.batch();
+  try {
+    const batch = db.batch();
   batch.set(db.doc(paths.gmail(uid)), {
     refreshToken: tokens.refreshToken,
     connectedEmail: tokens.email,
@@ -44,7 +53,12 @@ export async function GET(request: Request) {
     lastError: null,
     needsReconnect: false,
   });
-  batch.set(db.collection(paths.connections).doc(uid), { uid, connectedAt: now });
-  await batch.commit();
+    batch.set(db.collection(paths.connections).doc(uid), { uid, connectedAt: now });
+    await batch.commit();
+  } catch (err) {
+    console.error('Gmail callback could not save the connection:', err);
+    await revokeRefreshToken(tokens.refreshToken);
+    return back('server_error');
+  }
   return back('connected');
 }
