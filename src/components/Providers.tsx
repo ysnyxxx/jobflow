@@ -13,6 +13,25 @@ const DEMO_FLAG_KEY = 'jobflow:demo-mode';
 
 export type SessionState = 'loading' | 'signed-out' | 'ready';
 
+/** Turns a Firebase Auth error code into a message that says what to fix. */
+function signInErrorMessage(code: string | undefined): string {
+  switch (code) {
+    case 'auth/unauthorized-domain':
+      return `Sign-in failed: ${window.location.hostname} is not an authorized domain. Add it in Firebase → Authentication → Settings → Authorized domains.`;
+    case 'auth/operation-not-allowed':
+      return 'Sign-in failed: Google sign-in is turned off. Enable it in Firebase → Authentication → Sign-in method.';
+    case 'auth/popup-blocked':
+      return 'Sign-in failed: the browser blocked the sign-in popup. Allow popups for this site and try again.';
+    case 'auth/network-request-failed':
+      return 'Sign-in failed: network error. Check your connection and try again.';
+    case 'auth/invalid-api-key':
+    case 'auth/api-key-not-valid.-please-pass-a-valid-api-key.':
+      return 'Sign-in failed: the Firebase API key is invalid. Check NEXT_PUBLIC_FIREBASE_API_KEY.';
+    default:
+      return `Sign-in failed${code ? ` (${code})` : ''}. Check your Firebase Authentication settings.`;
+  }
+}
+
 export interface SessionUser {
   name: string;
   email: string | null;
@@ -126,7 +145,8 @@ function JobsProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       const code = (err as { code?: string }).code;
       if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
-        notify('Sign-in failed. Check that Google sign-in is enabled in Firebase.', 'error');
+        console.error('Sign-in failed:', err);
+        notify(signInErrorMessage(code), 'error');
       }
     }
   }, [notify]);
