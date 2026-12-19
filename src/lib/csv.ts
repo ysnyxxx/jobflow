@@ -9,14 +9,42 @@ export const CSV_HEADERS = ['Company', 'Role', 'Req ID', 'Location', 'Score', 'C
 /** Header names accepted for each field, in CSV import and Google Sheets sync. */
 export const COLUMN_ALIASES: Record<keyof JobInput, string[]> = {
   company: ['company', 'company name', 'employer', 'organisation', 'organization'],
-  role: ['role', 'position', 'title', 'job title', 'job', 'job role', 'position title'],
+  role: ['role', 'position', 'title', 'job title', 'job', 'job role', 'position title', 'target role', 'programme', 'program'],
   reqId: ['req id', 'reqid', 'req', 'requisition id', 'job id', 'reference'],
   location: ['location', 'city', 'office'],
   score: ['score', 'match score', 'match', 'rating', 'priority'],
   status: ['current status', 'status', 'stage', 'application status'],
-  url: ['url', 'link', 'job url', 'job link', 'posting'],
-  notes: ['notes', 'note', 'comments', 'comment'],
+  url: ['url', 'link', 'job url', 'job link', 'posting', 'apply link', 'direct apply link', 'application link', 'job posting'],
+  notes: ['notes', 'note', 'comments', 'comment', 'remarks'],
 };
+
+/**
+ * How well a header names a field: 2 = the whole header is an alias, 1 = one part of
+ * "A / B" is, 0 = no match. Bracketed text and non-Latin text are ignored, so
+ * "Company Name (公司名称)" and "Notes / Follow-up (备注)" match.
+ */
+export function headerMatch(header: string, field: keyof JobInput): number {
+  const base = norm(header.replace(/[(（][^)）]*[)）]/g, ' ').replace(/[^\x20-\x7E]/g, ' '));
+  const aliases = COLUMN_ALIASES[field];
+  if (aliases.includes(base)) return 2;
+  return base.split('/').some((part) => aliases.includes(norm(part))) ? 1 : 0;
+}
+
+/** For each field, the index of the best-matching header (first one on a tie), or -1. */
+export function mapColumns(headers: string[]): Record<keyof JobInput, number> {
+  const fields = Object.keys(COLUMN_ALIASES) as (keyof JobInput)[];
+  return Object.fromEntries(
+    fields.map((f) => {
+      let best = -1;
+      let bestScore = 0;
+      headers.forEach((h, i) => {
+        const m = headerMatch(h, f);
+        if (m > bestScore) [best, bestScore] = [i, m];
+      });
+      return [f, best];
+    }),
+  ) as Record<keyof JobInput, number>;
+}
 
 export const norm = (s: string) => s.trim().toLowerCase().replace(/[_\-]+/g, ' ').replace(/\s+/g, ' ');
 
@@ -49,8 +77,8 @@ export interface ParsedCsv {
 export function parseJobsCsv(text: string): ParsedCsv {
   const result = Papa.parse<Record<string, string>>(text, { header: true, skipEmptyLines: 'greedy' });
   const headers = result.meta.fields ?? [];
-  const columnFor = (field: keyof JobInput) => headers.find((h) => COLUMN_ALIASES[field].includes(norm(h)));
-  const cols = Object.fromEntries((Object.keys(COLUMN_ALIASES) as (keyof JobInput)[]).map((f) => [f, columnFor(f)])) as Record<keyof JobInput, string | undefined>;
+  const index = mapColumns(headers);
+  const cols = Object.fromEntries(Object.entries(index).map(([f, i]) => [f, i >= 0 ? headers[i] : undefined])) as Record<keyof JobInput, string | undefined>;
   const get = (row: Record<string, string>, f: keyof JobInput) => (cols[f] ? (row[cols[f]!] ?? '').trim() : '');
 
   let invalid = 0;

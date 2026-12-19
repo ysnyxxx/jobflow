@@ -1,6 +1,7 @@
 import type { JobApplication, JobInput, JobStatus } from '@/types/job';
-import { appendLog, findDuplicateJob } from './autoTrackService';
-import { COLUMN_ALIASES, norm, parseStatus } from './csv';
+import { appendLog, findDuplicateJob, roleSimilarity } from './autoTrackService';
+import { normalizeJobFields } from './jobFields';
+import { mapColumns, parseStatus } from './csv';
 import { buildJob, normalizeInput, normalizeScore } from './jobService';
 
 /*
@@ -22,6 +23,8 @@ export interface ParsedSheet {
   rows: SheetRow[];
   /** Rows without a company or role. */
   invalid: number;
+  /** Rows whose status says Skip or Ineligible: not imported. */
+  excluded: number;
   /** Header cells that match no JobFlow field (shown so the user can rename them). */
   unmapped: string[];
   missingRequired: ('company' | 'role')[];
@@ -30,16 +33,16 @@ export interface ParsedSheet {
 /** Reads a values grid whose first non-empty row is the header row. */
 export function parseSheet(values: string[][]): ParsedSheet {
   const start = values.findIndex((r) => r.some((c) => String(c ?? '').trim()));
-  if (start < 0) return { rows: [], invalid: 0, unmapped: [], missingRequired: ['company', 'role'] };
+  if (start < 0) return { rows: [], invalid: 0, excluded: 0, unmapped: [], missingRequired: ['company', 'role'] };
   const headers = values[start].map((h) => String(h ?? '').trim());
-  const fields = Object.keys(COLUMN_ALIASES) as (keyof JobInput)[];
-  const col = Object.fromEntries(fields.map((f) => [f, headers.findIndex((h) => COLUMN_ALIASES[f].includes(norm(h)))])) as Record<keyof JobInput, number>;
+  const col = mapColumns(headers);
   const used = new Set(Object.values(col));
   const unmapped = headers.filter((h, i) => h && !used.has(i));
   const missingRequired = (['company', 'role'] as const).filter((f) => col[f] < 0);
 
   const rows: SheetRow[] = [];
   let invalid = 0;
+  let excluded = 0;
   for (let i = start + 1; i < values.length; i++) {
     const cells = values[i] ?? [];
     const get = (f: keyof JobInput) => (col[f] >= 0 ? String(cells[col[f]] ?? '').trim() : '');
@@ -50,8 +53,12 @@ export function parseSheet(values: string[][]): ParsedSheet {
       invalid++;
       continue;
     }
-    const score = normalizeScore(get('score'));
     const status = get('status');
+    if (SKIP_STATUS.test(status)) {
+      excluded++; // "Skip (2+ yrs exp)", "Ineligible (SG Citizen/PR Only)": decided not to apply
+      continue;
+    }
+    const score = normalizeScore(get('score'));
     const location = get('location');
     rows.push({
       row: i + 1,
@@ -68,7 +75,40 @@ export function parseSheet(values: string[][]): ParsedSheet {
       has: { score: score !== null, status: Boolean(status), location: Boolean(location) },
     });
   }
-  return { rows, invalid, unmapped, missingRequired };
+  return { rows, invalid, excluded, unmapped, missingRequired };
+}
+
+/** Sheet statuses meaning "not applying": such rows are not imported. */
+const SKIP_STATUS = /^\s*(?:skip|skipped|ineligible|not eligible|not applying)\b/i;
+
+/**
+ * A job saved before parsing was fixed: its company is a job board ("Jobstreet Applications") or
+ * holds "Company/Role", or its role is cut off ("Software Engineer was successfully").
+ */
+export function isBrokenJob(job: Pick<JobApplication, 'company' | 'role'>): boolean {
+  const fixed = normalizeJobFields({ company: job.company, role: job.role });
+  return fixed.company !== job.company;
+}
+
+/**
+ * Pairs broken jobs with the one Sheet row that is clearly the same application: the closest
+ * role among rows not matched to any other job, preferring rows already applied to. Ambiguous
+ * cases (no row, several rows, or a row wanted by two jobs) are left alone.
+ */
+function repairPairs(jobs: JobApplication[], rows: SheetRow[]): Map<number, JobApplication> {
+  const taken = new Set(rows.filter((r) => findDuplicateJob(jobs, r.input)).map((r) => r.row));
+  const matchedJobs = new Set(rows.map((r) => findDuplicateJob(jobs, r.input)?.id).filter(Boolean));
+  const free = rows.filter((r) => !taken.has(r.row));
+  const wanted = new Map<number, JobApplication[]>();
+  for (const job of jobs) {
+    if (matchedJobs.has(job.id) || !isBrokenJob(job)) continue;
+    const role = normalizeJobFields({ company: job.company, role: job.role }).role ?? job.role;
+    let cands = free.filter((r) => roleSimilarity(role, r.input.role) >= 0.8);
+    if (cands.length > 1) cands = cands.filter((r) => r.has.status && r.input.status !== 'To Apply');
+    if (cands.length !== 1) continue;
+    wanted.set(cands[0].row, [...(wanted.get(cands[0].row) ?? []), job]);
+  }
+  return new Map([...wanted].filter(([, js]) => js.length === 1).map(([row, js]) => [row, js[0]]));
 }
 
 const ORDER: Partial<Record<JobStatus, number>> = { 'To Apply': 0, Applied: 1, Assessment: 2, Interview: 3, Offer: 4 };
@@ -100,7 +140,7 @@ export interface SheetSyncCounts {
   added: number;
   updated: number;
   unchanged: number;
-  /** Invalid rows plus rows that repeat a job earlier in the Sheet. */
+  /** Invalid rows, Skip/Ineligible rows, and rows that repeat a job earlier in the Sheet. */
   skipped: number;
 }
 
@@ -122,6 +162,10 @@ function applyRow(job: JobApplication, { input, has }: SheetRow, now: string): J
     changed.push(label);
   };
 
+  if (isBrokenJob(job)) {
+    set('company', input.company, 'company');
+    set('role', input.role, 'role');
+  }
   if (has.score) set('score', input.score, 'score');
   if (has.location) set('location', input.location, 'location');
   set('url', input.url, 'link');
@@ -158,10 +202,11 @@ export function planSheetSync(jobs: JobApplication[], values: string[][], now: s
   const seen = new Set<string>();
   const created: JobApplication[] = [];
   const updated = new Map<string, JobApplication>();
-  const counts: SheetSyncCounts = { added: 0, updated: 0, unchanged: 0, skipped: sheet.invalid };
+  const counts: SheetSyncCounts = { added: 0, updated: 0, unchanged: 0, skipped: sheet.invalid + sheet.excluded };
+  const repairs = repairPairs(jobs, sheet.rows);
 
   for (const row of sheet.rows) {
-    const existing = findDuplicateJob(known, row.input);
+    const existing = findDuplicateJob(known, row.input) ?? repairs.get(row.row) ?? null;
     if (existing && seen.has(existing.id)) {
       counts.skipped++; // the same job appears twice in the Sheet: the first row wins
       continue;

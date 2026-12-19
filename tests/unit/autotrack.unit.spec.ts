@@ -3,7 +3,7 @@ import { cleanCompany, cleanRole, normalizeJobFields } from '../../src/lib/jobFi
 import { cleanEmailText, htmlToText } from '../../src/lib/emailText';
 import { sanitizeParsed } from '../../src/lib/server/gemini';
 import { emailIdFor, findDuplicateJob, jobInputFromSuggestion, matchJob, planBatchAdd, runAutoTrack, shouldChangeStatus } from '../../src/lib/autoTrackService';
-import { mergeNotes, planSheetSync, sheetShouldChangeStatus } from '../../src/lib/sheetSync';
+import { isBrokenJob, mergeNotes, parseSheet, planSheetSync, sheetShouldChangeStatus } from '../../src/lib/sheetSync';
 import { parseJobsCsv } from '../../src/lib/csv';
 import { computeStats } from '../../src/components/StatCards';
 import { compareScore } from '../../src/lib/status';
@@ -392,6 +392,51 @@ test.describe('Google Sheets sync', () => {
     );
     expect(plan.counts).toEqual({ added: 0, updated: 0, unchanged: 1, skipped: 1 });
     expect(planSheetSync(jobs(), [['Employer', 'Score'], ['Orbit', '4']]).missingRequired).toEqual(['role']);
+  });
+
+  test('bilingual and "A / B" headers are recognised; Skip and Ineligible rows are not imported', () => {
+    const values = [
+      ['Applied / Status Flag (状态标记)', 'Company Name (公司名称)', 'Target Role / Programme (目标岗位/项目)', 'Location (地点)', 'Direct Apply Link (雇主专属页 / 官方直达链接)', 'Current Status (当前进度)', 'Score (评分)', 'Notes / Follow-up (备注)'],
+      ['✅', 'Cognify AI Sdn Bhd', 'AI Solution Analyst', 'KL', 'https://x.example', 'Applied', '4.2/5', 'Good fit'],
+      ['', 'Big Bank', 'Analyst', 'SG', '', 'Ineligible (SG Citizen/PR Only)', '4.0/5', ''],
+      ['', 'Studio', 'Game QA', 'KL', '', 'Skip (2+ yrs exp)', '3.1/5', ''],
+      ['', 'Orbit Labs', 'Dev Intern', 'KL', '', 'Consider', '3.9/5', ''],
+    ];
+    const sheet = parseSheet(values);
+    expect(sheet.missingRequired).toEqual([]);
+    expect(sheet.unmapped).toEqual(['Applied / Status Flag (状态标记)']);
+    expect(sheet.excluded).toBe(2);
+    expect(sheet.rows.map((r) => [r.input.company, r.input.score, r.input.status, r.input.url ?? null])).toEqual([
+      ['Cognify AI Sdn Bhd', 4.2, 'Applied', 'https://x.example'],
+      ['Orbit Labs', 3.9, 'To Apply', null],
+    ]);
+  });
+
+  test('jobs saved with a job board as company are repaired from the one matching Sheet row', () => {
+    const broken: JobApplication[] = [
+      { id: 'b1', company: 'Jobstreet Applications', role: 'AI Solution Analyst was successfully', location: 'Not specified', score: 3, status: 'Applied', notes: 'Added by Auto-Track', updatedAt: '2026-12-01T00:00:00.000Z', activityLog: [{ id: 'l', source: 'email_ai', event: 'Applied', summary: 'Application received', timestamp: '2026-12-01T00:00:00.000Z' }] },
+      { id: 'b2', company: 'Jobstreet Applications', role: 'Software Engineer was', location: 'Not specified', score: 3, status: 'Applied', updatedAt: '2026-12-01T00:00:00.000Z' },
+      { id: 'b3', company: 'Boostorder/Software Engineer - .NET', role: 'Software Engineer', location: 'Not specified', score: 3, status: 'Applied', updatedAt: '2026-12-01T00:00:00.000Z' },
+    ];
+    const plan = planSheetSync(
+      broken,
+      grid(
+        ['Cognify AI Sdn Bhd', 'AI Solution Analyst (Fresh Grads Welcome)', 'KL', '4.2', 'Applied', '', '', ''],
+        ['Nimbus', 'Software Engineer', 'KL', '4', 'Applied', '', '', ''],
+        ['Orbit', 'Software Engineer', 'KL', '4', 'Applied', '', '', ''],
+        ['Boostorder', 'Software Engineer - .NET (Sync Team)', 'KL', '4.2', 'Applied', '', '', ''],
+      ),
+      NOW.toISOString(),
+    );
+    const b1 = plan.updated.find((j) => j.id === 'b1')!;
+    expect(b1).toMatchObject({ company: 'Cognify AI Sdn Bhd', role: 'AI Solution Analyst (Fresh Grads Welcome)', score: 4.2, location: 'KL' });
+    expect(b1.activityLog?.[0].source).toBe('email_ai'); // Gmail history kept
+    expect(plan.updated.find((j) => j.id === 'b3')).toMatchObject({ company: 'Boostorder', role: 'Software Engineer - .NET (Sync Team)' });
+    // Two "Software Engineer" rows: ambiguous, so b2 is left alone and both rows are added.
+    expect(plan.updated.find((j) => j.id === 'b2')).toBeUndefined();
+    expect(plan.counts).toMatchObject({ added: 2, updated: 2 });
+    expect(isBrokenJob(broken[1])).toBe(true);
+    expect(isBrokenJob({ company: 'Nimbus Labs', role: 'QA Engineer' })).toBe(false);
   });
 
   test('status rules', () => {

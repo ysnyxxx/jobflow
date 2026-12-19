@@ -14,8 +14,14 @@ export function missingSheetsSetup(): string[] {
   return [...(process.env.GOOGLE_SHEET_ID?.trim() ? [] : ['GOOGLE_SHEET_ID']), ...missingAdminEnv()];
 }
 
+/** The Sheet ID. A full link (".../spreadsheets/d/<id>/edit?usp=sharing") also works. */
 export function sheetId(): string {
-  return process.env.GOOGLE_SHEET_ID!.trim();
+  return parseSheetId(process.env.GOOGLE_SHEET_ID!);
+}
+
+export function parseSheetId(value: string): string {
+  const v = value.trim().replace(/^["']|["']$/g, '');
+  return v.match(/\/spreadsheets\/d\/([A-Za-z0-9_-]+)/)?.[1] ?? v;
 }
 
 export function sheetRange(): string {
