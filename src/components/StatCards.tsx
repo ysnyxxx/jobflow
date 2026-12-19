@@ -5,18 +5,23 @@ export function computeStats(jobs: JobApplication[]) {
   const total = jobs.length;
   const active = jobs.filter((j) => ACTIVE_STATUSES.includes(j.status)).length;
   const stages = jobs.filter((j) => j.status === 'Assessment' || j.status === 'Interview').length;
-  const avg = total ? jobs.reduce((sum, j) => sum + j.score, 0) / total : 0;
-  return { total, active, stages, avg };
+  const scores = jobs.map((j) => j.score).filter((s): s is number => s !== null);
+  const avg = scores.length ? scores.reduce((sum, s) => sum + s, 0) / scores.length : null;
+  return { total, active, stages, avg, scored: scores.length };
 }
 
 /** KPI strip: four cells in one bordered panel, number-first (hero-number pattern). */
 export default function StatCards({ jobs }: { jobs: JobApplication[] }) {
-  const { total, active, stages, avg } = computeStats(jobs);
+  const { total, active, stages, avg, scored } = computeStats(jobs);
   const cards = [
     { label: 'Total Tracked', value: String(total), hint: 'All applications' },
     { label: 'Applied / Active', value: String(active), hint: 'Applied through Offer' },
     { label: 'Assessments & Interviews', value: String(stages), hint: 'In progress now' },
-    { label: 'Average Match Score', value: total ? avg.toFixed(1) : '—', hint: 'Out of 5.0' },
+    {
+      label: 'Average Match Score',
+      value: avg === null ? '—' : avg.toFixed(1),
+      hint: scored < total ? `Out of 5.0 · ${scored} of ${total} scored` : 'Out of 5.0',
+    },
   ];
 
   return (

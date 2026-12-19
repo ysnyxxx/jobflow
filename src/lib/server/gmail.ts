@@ -1,4 +1,5 @@
 import { gmail, type gmail_v1 } from '@googleapis/gmail';
+import { cleanEmailText, htmlToText } from '@/lib/emailText';
 import { OAuth2Client } from 'google-auth-library';
 
 /*
@@ -87,23 +88,6 @@ function decodeBase64Url(data: string): string {
   return Buffer.from(data.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
 }
 
-function htmlToText(html: string): string {
-  return html
-    .replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d)>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&quot;/g, '"')
-    .replace(/[ \t]+/g, ' ')
-    .replace(/ *\n */g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
 function findPart(part: gmail_v1.Schema$MessagePart | undefined, mimeType: string): string | null {
   if (!part) return null;
   if (part.mimeType === mimeType && part.body?.data) return decodeBase64Url(part.body.data);
@@ -117,9 +101,9 @@ function findPart(part: gmail_v1.Schema$MessagePart | undefined, mimeType: strin
 /** Plain-text body: text/plain when present, otherwise text/html with the markup removed. */
 export function extractBody(payload: gmail_v1.Schema$MessagePart | undefined, snippet?: string | null): string {
   const plain = findPart(payload, 'text/plain');
-  if (plain?.trim()) return plain.trim();
+  if (plain?.trim()) return cleanEmailText(plain);
   const html = findPart(payload, 'text/html');
-  if (html) return htmlToText(html);
+  if (html) return cleanEmailText(htmlToText(html));
   return snippet ?? '';
 }
 

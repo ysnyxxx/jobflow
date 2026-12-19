@@ -13,6 +13,7 @@ import StatCards from '@/components/StatCards';
 import StatusChart from '@/components/StatusChart';
 import { useJobs } from '@/components/Providers';
 import { ScoreBadge, Skeleton, StatusBadge, btnPrimary } from '@/components/ui';
+import { compareScore } from '@/lib/status';
 
 export default function DashboardPage() {
   const { jobs, state } = useJobs();
@@ -21,7 +22,7 @@ export default function DashboardPage() {
 
   const top = [...jobs]
     .filter((j) => j.status !== 'Rejected')
-    .sort((a, b) => b.score - a.score || b.updatedAt.localeCompare(a.updatedAt))
+    .sort((a, b) => compareScore(a, b) || b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, 6);
 
   return (

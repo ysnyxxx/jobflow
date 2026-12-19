@@ -18,14 +18,14 @@ export function StatusBadge({ status }: { status: JobStatus }) {
   );
 }
 
-export function ScoreBadge({ score }: { score: number }) {
+export function ScoreBadge({ score }: { score: number | null }) {
   return (
     <span
       className={`inline-flex min-w-9 items-center justify-center rounded px-1.5 py-0.5 font-mono text-xs font-medium tabular-nums ${scoreTone(score)}`}
-      aria-label={`Match score ${score.toFixed(1)} out of 5`}
-      title="Match score (1–5)"
+      aria-label={score === null ? 'Not scored yet' : `Match score ${score.toFixed(1)} out of 5`}
+      title={score === null ? 'Not scored yet' : 'Match score (1–5)'}
     >
-      {score.toFixed(1)}
+      {score === null ? '—' : score.toFixed(1)}
     </span>
   );
 }

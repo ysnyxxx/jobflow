@@ -283,14 +283,55 @@ export function runAutoTrack(
   return { changedJobs: [...changed.values()], newPending, outcomes, counts };
 }
 
-/** A new job built from an unmatched suggestion. The user fills in location and score later. */
+/**
+ * Would adding this job create a duplicate? Stricter than matchJob: same Req ID, or the same
+ * company with (nearly) the same role. A different role at a company you track is not a duplicate.
+ */
+export function findDuplicateJob(jobs: JobApplication[], input: Pick<JobInput, 'company' | 'role' | 'reqId'>): JobApplication | null {
+  if (input.reqId) {
+    const byReq = jobs.find((j) => j.reqId && compact(j.reqId) === compact(input.reqId!));
+    if (byReq) return byReq;
+  }
+  return jobs.find((j) => companiesMatch(j.company, input.company) && roleSimilarity(j.role, input.role) >= 0.8) ?? null;
+}
+
+export interface BatchAddPlan {
+  /** Suggestions to add, each with the job to create. */
+  toAdd: { suggestion: PendingSuggestion; job: JobApplication }[];
+  /** Suggestions left in Pending review because the job already exists (or is added earlier in this batch). */
+  duplicates: { suggestion: PendingSuggestion; existing: JobApplication }[];
+}
+
+/** Plans "Add selected as new jobs": oldest email first, de-duplicated against jobs and each other. */
+export function planBatchAdd(
+  jobs: JobApplication[],
+  suggestions: PendingSuggestion[],
+  build: (s: PendingSuggestion) => JobApplication,
+): BatchAddPlan {
+  const known = [...jobs];
+  const plan: BatchAddPlan = { toAdd: [], duplicates: [] };
+  for (const s of [...suggestions].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    const input = jobInputFromSuggestion(s);
+    const existing = findDuplicateJob(known, input);
+    if (existing) {
+      plan.duplicates.push({ suggestion: s, existing });
+      continue;
+    }
+    const job = build(s);
+    known.push(job);
+    plan.toAdd.push({ suggestion: s, job });
+  }
+  return plan;
+}
+
+/** A new job built from an unmatched suggestion: unscored until the user (or the Sheet) gives a score. */
 export function jobInputFromSuggestion(s: PendingSuggestion): JobInput {
   return {
     company: s.parsed.company ?? 'Unknown company',
     role: s.parsed.role ?? 'Unknown role',
     reqId: s.parsed.reqId ?? undefined,
     location: 'Not specified',
-    score: 3,
+    score: null,
     status: s.parsed.event ?? 'Applied',
     notes: `Added by Auto-Track from "${s.email.subject}".`,
   };
@@ -316,6 +357,6 @@ export function autoFieldsFromSuggestion(s: PendingSuggestion, now: string): Aut
 /** Picks the Auto-Track fields off a job, so a form save can keep them. */
 export function pickAutoFields(job: JobApplication | undefined): AutoTrackFields {
   if (!job) return {};
-  const { lastEventSummary, actionRequired, actionDeadline, lastAutoUpdatedAt, activityLog } = job;
-  return { lastEventSummary, actionRequired, actionDeadline, lastAutoUpdatedAt, activityLog };
+  const { lastEventSummary, actionRequired, actionDeadline, lastAutoUpdatedAt, activityLog, sheetNotes } = job;
+  return { lastEventSummary, actionRequired, actionDeadline, lastAutoUpdatedAt, activityLog, sheetNotes };
 }

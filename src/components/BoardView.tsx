@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { ArrowDownWideNarrow, Clock, Plus, Search, SearchX, X } from 'lucide-react';
 import { JOB_STATUSES, isJobStatus, type JobApplication, type JobStatus } from '@/types/job';
-import { STATUS_STYLES } from '@/lib/status';
+import { STATUS_STYLES, compareScore } from '@/lib/status';
 import CsvToolbar from './CsvToolbar';
 import JobCard from './JobCard';
 import JobModal from './JobModal';
@@ -53,7 +53,7 @@ export default function BoardView() {
     const list = jobs.filter(
       (j) => !q || j.company.toLowerCase().includes(q) || j.role.toLowerCase().includes(q) || (j.reqId ?? '').toLowerCase().includes(q),
     );
-    return list.sort((a, b) => (sort === 'score' ? b.score - a.score || b.updatedAt.localeCompare(a.updatedAt) : b.updatedAt.localeCompare(a.updatedAt)));
+    return list.sort((a, b) => (sort === 'score' ? compareScore(a, b) || b.updatedAt.localeCompare(a.updatedAt) : b.updatedAt.localeCompare(a.updatedAt)));
   }, [jobs, query, sort]);
 
   const columns = JOB_STATUSES.filter((s) => selected.size === 0 || selected.has(s));

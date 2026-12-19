@@ -23,7 +23,7 @@ function toValues(job?: Partial<JobApplication>): FormValues {
     company: job?.company ?? '',
     role: job?.role ?? '',
     location: job?.location ?? '',
-    score: job?.score !== undefined ? String(job.score) : '3',
+    score: job?.score !== undefined && job.score !== null ? String(job.score) : '',
     status: job?.status ?? 'To Apply',
     reqId: job?.reqId ?? '',
     url: job?.url ?? '',
@@ -37,8 +37,10 @@ export function validate(v: FormValues): Errors {
   if (!v.role.trim()) e.role = 'Role is required.';
   if (!v.location.trim()) e.location = 'Location is required.';
   const score = Number(v.score);
-  if (v.score.trim() === '' || !Number.isFinite(score)) e.score = 'Score is required.';
-  else if (score < 1 || score > 5) e.score = 'Score must be between 1 and 5.';
+  if (v.score.trim() !== '') {
+    if (!Number.isFinite(score)) e.score = 'Score must be a number.';
+    else if (score < 1 || score > 5) e.score = 'Score must be between 1 and 5.';
+  }
   if (!isJobStatus(v.status)) e.status = 'Choose a status.';
   if (v.url.trim()) {
     try {
@@ -87,7 +89,7 @@ export function JobForm({ initial, submitLabel, onSubmit, onCancel, notesRows = 
       company: values.company,
       role: values.role,
       location: values.location,
-      score: Number(values.score),
+      score: values.score.trim() ? Number(values.score) : null,
       status: values.status as JobStatus,
       reqId: values.reqId,
       url: values.url,
@@ -140,8 +142,8 @@ export function JobForm({ initial, submitLabel, onSubmit, onCancel, notesRows = 
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            {label('score', 'Score (1–5)', true)}
-            <input {...field('score')} type="number" inputMode="decimal" min={1} max={5} step={0.1} className={inputCls} value={values.score} onChange={(e) => set('score', e.target.value)} />
+            {label('score', 'Score (1–5)', false)}
+            <input {...field('score')} type="number" inputMode="decimal" min={1} max={5} step={0.1} placeholder="Unscored" className={inputCls} value={values.score} onChange={(e) => set('score', e.target.value)} />
             {err('score')}
           </div>
           <div>

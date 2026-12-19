@@ -27,6 +27,7 @@ test.describe('Auto-Track', () => {
     await simulateSync(page);
     // Gmail Auto-Sync is clearly unavailable in demo mode.
     await expect(page.getByTestId('gmail-card')).toContainText('Not available in demo mode');
+    await expect(page.getByTestId('sheets-card')).toContainText('Not available in demo mode');
 
     // The theme matches the project's color scheme (System preference).
     const dark = testInfo.project.use.colorScheme === 'dark';
@@ -86,6 +87,49 @@ test.describe('Auto-Track', () => {
     await page.goto('/board');
     await waitForBoard(page);
     await expect(page.getByTestId('column-Applied').getByTestId('job-card').filter({ hasText: 'Vertex Robotics' })).toBeVisible();
+  });
+
+  test('pending review supports select all, batch add with de-duplication and batch dismiss', async ({ page }) => {
+    await simulateSync(page); // queues Vertex Robotics
+
+    // Queue two more unmatched emails: the same Vertex job again, and a new company.
+    const paste = async (from: string, subject: string, body: string) => {
+      const form = page.getByRole('region', { name: 'Parse a pasted email' });
+      await form.getByLabel('From').fill(from);
+      await form.getByLabel('Subject').fill(subject);
+      await form.getByLabel('Email body').fill(body);
+      await form.getByRole('button', { name: 'Parse email' }).click();
+      await page.getByTestId('parse-preview').getByRole('button', { name: 'Add to Pending review' }).click();
+      await expect(page.getByTestId('parse-preview')).toBeHidden();
+    };
+    await paste('Vertex Robotics Hiring Team <hiring@vertexrobotics.example>', 'Interview: Junior Robotics Software Engineer', 'We would like to invite you to an interview for the Junior Robotics Software Engineer position.');
+    await paste('Orbit Labs Careers <jobs@orbitlabs.example>', 'Application received: QA Intern', 'Thank you for applying for the QA Intern position at Orbit Labs. We have received your application.');
+
+    const items = page.getByTestId('pending-item');
+    await expect(items).toHaveCount(3);
+    const bar = page.getByTestId('pending-batch-bar');
+    await expect(bar).toContainText('3 emails');
+
+    // Select all, then add: one Vertex email is a duplicate of the other and stays for review.
+    await bar.getByRole('checkbox', { name: 'Select all' }).check();
+    await expect(bar).toContainText('3 of 3 selected');
+    await bar.getByRole('button', { name: 'Add selected as new jobs (3)' }).click();
+    await expect(page.getByTestId('toast').filter({ hasText: 'Added 2 jobs · Skipped 1 duplicate' })).toBeVisible();
+    await expect(items).toHaveCount(1);
+    await expect(items.first()).toContainText('Vertex Robotics');
+    await expect(bar.getByRole('checkbox', { name: 'Select all' })).not.toBeChecked();
+
+    // Batch dismiss the leftover duplicate.
+    await items.first().getByRole('checkbox', { name: /^Select Vertex Robotics/ }).check();
+    await bar.getByRole('button', { name: 'Dismiss selected' }).click();
+    await expect(page.getByTestId('toast').filter({ hasText: 'Dismissed 1 suggestion.' })).toBeVisible();
+    await expect(page.getByText('No emails waiting for review.')).toBeVisible();
+
+    await page.goto('/board');
+    await waitForBoard(page);
+    for (const company of ['Vertex Robotics', 'Orbit Labs']) {
+      await expect(page.getByTestId('column-Applied').getByTestId('job-card').filter({ hasText: company })).toHaveCount(1);
+    }
   });
 
   test('a pasted email is previewed, then applied to the matching job', async ({ page }) => {

@@ -37,7 +37,7 @@ function logFromUnknown(value: unknown): ActivityLogEntry[] | undefined {
   const entries = value.flatMap((e): ActivityLogEntry[] => {
     if (!e || typeof e !== 'object') return [];
     const r = e as Record<string, unknown>;
-    const source = r.source === 'manual' || r.source === 'email_ai' || r.source === 'csv' ? r.source : null;
+    const source = r.source === 'manual' || r.source === 'email_ai' || r.source === 'csv' || r.source === 'sheet' ? r.source : null;
     if (!source || typeof r.summary !== 'string' || typeof r.timestamp !== 'string') return [];
     return [
       {
@@ -63,7 +63,7 @@ export function fromUnknown(id: string, data: Record<string, unknown>): JobAppli
     company: data.company,
     role: data.role,
     location: typeof data.location === 'string' ? data.location : '',
-    score: typeof data.score === 'number' ? data.score : 3,
+    score: typeof data.score === 'number' && Number.isFinite(data.score) ? data.score : null,
     status: data.status,
     reqId: typeof data.reqId === 'string' ? data.reqId : undefined,
     url: typeof data.url === 'string' ? data.url : undefined,
@@ -74,6 +74,7 @@ export function fromUnknown(id: string, data: Record<string, unknown>): JobAppli
     actionDeadline: str(data.actionDeadline),
     lastAutoUpdatedAt: str(data.lastAutoUpdatedAt),
     activityLog: logFromUnknown(data.activityLog),
+    sheetNotes: str(data.sheetNotes),
   };
 }
 

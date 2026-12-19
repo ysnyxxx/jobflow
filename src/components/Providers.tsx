@@ -10,6 +10,7 @@ import {
   autoFieldsFromSuggestion,
   jobInputFromSuggestion,
   pickAutoFields,
+  planBatchAdd,
   runAutoTrack,
   type AutoTrackResult,
   type ParsedEmailItem,
@@ -76,6 +77,9 @@ interface JobsContextValue {
   addPendingAsJob: (pendingId: string) => Promise<JobApplication | null>;
   linkPendingToJob: (pendingId: string, jobId: string) => Promise<boolean>;
   dismissPending: (pendingId: string) => Promise<boolean>;
+  /** Batch: adds suggestions as jobs, skipping duplicates (they stay in Pending review). */
+  addPendingAsJobs: (pendingIds: string[]) => Promise<{ added: number; skipped: number } | null>;
+  dismissPendingMany: (pendingIds: string[]) => Promise<number | null>;
   clearAction: (jobId: string) => Promise<boolean>;
 }
 
@@ -376,12 +380,16 @@ function JobsProvider({ children }: { children: ReactNode }) {
     [guard, mergeJobs, repo],
   );
 
+  const jobFromSuggestion = useCallback((s: PendingSuggestion): JobApplication => {
+    const built = buildJob(jobInputFromSuggestion(s));
+    return { ...built, ...autoFieldsFromSuggestion(s, built.updatedAt) };
+  }, []);
+
   const addPendingAsJob = useCallback(
     async (pendingId: string) => {
       const s = pendingRef.current.find((p) => p.id === pendingId);
       if (!s) return null;
-      const built = buildJob(jobInputFromSuggestion(s));
-      const job: JobApplication = { ...built, ...autoFieldsFromSuggestion(s, built.updatedAt) };
+      const job = jobFromSuggestion(s);
       const ok = await guard(async () => {
         await repo!.save(job);
         await repo!.removePending(pendingId);
@@ -391,7 +399,34 @@ function JobsProvider({ children }: { children: ReactNode }) {
       if (ok) notify(`Added ${job.role} at ${job.company}. Fill in the location and score when you can.`);
       return ok ? job : null;
     },
-    [guard, mergeJobs, notify, repo],
+    [guard, jobFromSuggestion, mergeJobs, notify, repo],
+  );
+
+  const addPendingAsJobs = useCallback(
+    async (pendingIds: string[]) => {
+      const ids = new Set(pendingIds);
+      const selected = pendingRef.current.filter((p) => ids.has(p.id));
+      if (!selected.length) return null;
+      const plan = planBatchAdd(jobsRef.current, selected, jobFromSuggestion);
+      const added = plan.toAdd.map((a) => a.job);
+      const removed = new Set(plan.toAdd.map((a) => a.suggestion.id));
+      const ok = await guard(async () => {
+        // Jobs first, then pending: if the second write fails, nothing is lost (at worst a duplicate suggestion stays).
+        if (added.length) await repo!.saveMany(added);
+        if (removed.size) await repo!.removePendingMany([...removed]);
+        mergeJobs(added);
+        setPending((ps) => ps.filter((p) => !removed.has(p.id)));
+      }, 'Could not add the selected applications.');
+      if (!ok) return null;
+      const skipped = plan.duplicates.length;
+      notify(
+        `Added ${added.length} job${added.length === 1 ? '' : 's'} · Skipped ${skipped} duplicate${skipped === 1 ? '' : 's'}` +
+          (skipped ? ' (still in Pending review: link or dismiss them)' : ''),
+        added.length ? 'success' : 'info',
+      );
+      return { added: added.length, skipped };
+    },
+    [guard, jobFromSuggestion, mergeJobs, notify, repo],
   );
 
   const linkPendingToJob = useCallback(
@@ -420,6 +455,22 @@ function JobsProvider({ children }: { children: ReactNode }) {
       }, 'Could not dismiss the suggestion.');
       if (ok) notify('Suggestion dismissed.', 'info');
       return ok;
+    },
+    [guard, notify, repo],
+  );
+
+  const dismissPendingMany = useCallback(
+    async (pendingIds: string[]) => {
+      const ids = new Set(pendingIds);
+      const targets = pendingRef.current.filter((p) => ids.has(p.id)).map((p) => p.id);
+      if (!targets.length) return null;
+      const ok = await guard(async () => {
+        await repo!.removePendingMany(targets);
+        const drop = new Set(targets);
+        setPending((ps) => ps.filter((p) => !drop.has(p.id)));
+      }, 'Could not dismiss the selected suggestions.');
+      if (ok) notify(`Dismissed ${targets.length} suggestion${targets.length === 1 ? '' : 's'}.`, 'info');
+      return ok ? targets.length : null;
     },
     [guard, notify, repo],
   );
@@ -471,6 +522,8 @@ function JobsProvider({ children }: { children: ReactNode }) {
       addPendingAsJob,
       linkPendingToJob,
       dismissPending,
+      addPendingAsJobs,
+      dismissPendingMany,
       clearAction,
     }),
     [
@@ -496,6 +549,8 @@ function JobsProvider({ children }: { children: ReactNode }) {
       addPendingAsJob,
       linkPendingToJob,
       dismissPending,
+      addPendingAsJobs,
+      dismissPendingMany,
       clearAction,
     ],
   );

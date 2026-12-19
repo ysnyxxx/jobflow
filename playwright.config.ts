@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const PORT = Number(process.env.PORT ?? 3100);
+// Not 3100: that is the dev server port (GOOGLE_REDIRECT_URI), and a running dev server would be reused.
+const PORT = Number(process.env.PORT ?? 3200);
 const baseURL = process.env.E2E_BASE_URL ?? `http://localhost:${PORT}`;
 
 /**
@@ -51,6 +52,7 @@ export default defineConfig({
           GOOGLE_CLIENT_SECRET: '',
           FIREBASE_PRIVATE_KEY: '',
           CRON_SECRET: '',
+          GOOGLE_SHEET_ID: '',
         },
       },
 });

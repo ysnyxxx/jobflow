@@ -4,9 +4,10 @@ rules_version = '2';
 //   users/{uid}/jobs/{jobId}      tracked applications
 //   users/{uid}/pending/{itemId}  Auto-Track emails waiting for review
 // Server-only data, used through the Firebase Admin SDK (which bypasses these rules):
-//   users/{uid}/private/*         Gmail refresh token and OAuth state
+//   users/{uid}/private/*         Gmail refresh token, OAuth state, Sheets sync status
 //   users/{uid}/processedEmails/* Gmail message ids already synced
-//   gmailConnections/{uid}        list of users the daily cron syncs
+//   gmailConnections/{uid}        users the daily cron syncs from Gmail
+//   sheetConnections/{uid}        users the daily cron syncs from Google Sheets
 service cloud.firestore {
   match /databases/{database}/documents {
     match /users/{userId}/jobs/{jobId} {
@@ -15,8 +16,9 @@ service cloud.firestore {
         && request.auth.uid == userId
         && request.resource.data.company is string && request.resource.data.company.size() > 0
         && request.resource.data.role is string && request.resource.data.role.size() > 0
-        && request.resource.data.score is number
-        && request.resource.data.score >= 1 && request.resource.data.score <= 5
+        // null = not scored yet
+        && (request.resource.data.score == null
+          || (request.resource.data.score is number && request.resource.data.score >= 1 && request.resource.data.score <= 5))
         && request.resource.data.status in ['To Apply', 'Applied', 'Assessment', 'Interview', 'Offer', 'On Hold', 'Rejected'];
     }
     match /users/{userId}/pending/{itemId} {
@@ -35,6 +37,9 @@ service cloud.firestore {
       allow read, write: if false;
     }
     match /gmailConnections/{userId} {
+      allow read, write: if false;
+    }
+    match /sheetConnections/{userId} {
       allow read, write: if false;
     }
     match /{document=**} {

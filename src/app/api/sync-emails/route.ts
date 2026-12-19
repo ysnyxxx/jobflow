@@ -1,6 +1,8 @@
 import { connection } from 'next/server';
 import { requireGmailUser } from '@/lib/server/auth';
 import { serverError } from '@/lib/server/routeErrors';
+import { syncAllSheets } from '@/lib/server/sheetSyncServer';
+import { missingSheetsSetup } from '@/lib/server/sheets';
 import { getAdminDb } from '@/lib/server/firebaseAdmin';
 import { missingGmailSetup, notConfiguredResponse } from '@/lib/server/gmailSetup';
 import { paths, syncUserGmail, type SyncCounts, type UserSyncResult } from '@/lib/server/gmailSync';
@@ -8,7 +10,8 @@ import { paths, syncUserGmail, type SyncCounts, type UserSyncResult } from '@/li
 /*
  * Auto-Track Gmail sync.
  *   GET  — daily Vercel Cron (vercel.json). Vercel sends "Authorization: Bearer $CRON_SECRET".
- *          Syncs every connected user.
+ *          Syncs Google Sheets first (when configured), so new jobs and scores are in place,
+ *          then every connected Gmail user.
  *   POST — "Sync now" in the Sync Center, with the signed-in user's Firebase ID token.
  *          Syncs that user only.
  */
@@ -23,9 +26,21 @@ export async function GET(request: Request) {
   if (request.headers.get('authorization') !== `Bearer ${secret}`) return Response.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
 
   const missing = missingGmailSetup();
-  if (missing.length) return notConfiguredResponse(missing);
+  const sheetsMissing = missingSheetsSetup();
+  if (missing.length && sheetsMissing.length) return notConfiguredResponse(missing);
 
   const db = getAdminDb()!;
+  let sheets: Awaited<ReturnType<typeof syncAllSheets>> | { skipped: string } = { skipped: 'Google Sheets sync is not configured.' };
+  if (!sheetsMissing.length) {
+    try {
+      sheets = await syncAllSheets(db);
+    } catch (err) {
+      console.error('Google Sheets cron sync failed:', err);
+      sheets = { skipped: 'Google Sheets sync failed; see the server logs.' };
+    }
+  }
+  if (missing.length) return Response.json({ ok: true, sheets, gmail: { skipped: 'Gmail sync is not configured.', missing } });
+
   let users: FirebaseFirestore.QuerySnapshot;
   try {
     users = await db.collection(paths.connections).get();
@@ -44,7 +59,7 @@ export async function GET(request: Request) {
       results[doc.id] = { ok: false, error: 'Sync failed' };
     }
   }
-  return Response.json({ ok: true, users: users.size, ...total, results });
+  return Response.json({ ok: true, users: users.size, ...total, results, sheets });
 }
 
 export async function POST(request: Request) {

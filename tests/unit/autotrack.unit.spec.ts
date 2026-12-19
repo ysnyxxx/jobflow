@@ -1,8 +1,16 @@
 import { expect, test } from '@playwright/test';
-import { emailIdFor, matchJob, runAutoTrack, shouldChangeStatus } from '../../src/lib/autoTrackService';
+import { cleanCompany, cleanRole, normalizeJobFields } from '../../src/lib/jobFields';
+import { cleanEmailText, htmlToText } from '../../src/lib/emailText';
+import { sanitizeParsed } from '../../src/lib/server/gemini';
+import { emailIdFor, findDuplicateJob, jobInputFromSuggestion, matchJob, planBatchAdd, runAutoTrack, shouldChangeStatus } from '../../src/lib/autoTrackService';
+import { mergeNotes, planSheetSync, sheetShouldChangeStatus } from '../../src/lib/sheetSync';
+import { parseJobsCsv } from '../../src/lib/csv';
+import { computeStats } from '../../src/components/StatCards';
+import { compareScore } from '../../src/lib/status';
 import { findDeadline, parseEmailWithRules } from '../../src/lib/emailParser';
 import { createMockEmails } from '../../src/lib/mockEmails';
 import { createSampleJobs } from '../../src/lib/mockData';
+import type { JobApplication, PendingSuggestion } from '../../src/types/job';
 import { extractBody, type GmailEmail } from '../../src/lib/server/gmail';
 import { planInboxSync, type Parse } from '../../src/lib/server/gmailSync';
 
@@ -59,6 +67,45 @@ test.describe('rule-based email parser', () => {
     expect(findDeadline('by 3rd January', NOW)).toBe('2027-01-03'); // next occurrence
     expect(findDeadline('within 5 days', NOW)).toBe('2026-12-25');
     expect(findDeadline('no date here', NOW)).toBeNull();
+  });
+});
+
+test.describe('confirmation vs rejection', () => {
+  const event = (subject: string, body: string, from = '') => parseEmailWithRules({ subject, body, from }, NOW).event;
+
+  test('a confirmation with a "may not be able to answer each one" disclaimer is Applied (TalentCloud.ai / Konica Minolta)', () => {
+    const email = {
+      from: 'Konica Minolta via TalentCloud.ai <no-reply@talentcloud.ai>',
+      subject: '[286264] Application for the position of Odoo Developer (Junior)',
+      body: [
+        'Dear Applicant,',
+        '',
+        'Your application for the Odoo Developer (Junior) position has been successfully submitted to our hiring team.',
+        'Please be informed that we have several applicants and unfortunately, may not be able to personally answer each one. Therefore, only qualified candidates will be notified.',
+        '',
+        'Thank you for your interest in Konica Minolta.',
+      ].join('\n'),
+    };
+    const r = parseEmailWithRules(email, NOW);
+    expect(r.event).toBe('Applied');
+    expect(r.event).not.toBe('Rejected');
+    expect(r).toMatchObject({ isJobRelated: true, company: 'Konica Minolta', role: 'Odoo Developer (Junior)', summary: 'Application received' });
+  });
+
+  test('other volume disclaimers do not turn a confirmation into a rejection or an interview', () => {
+    expect(event('Thanks for applying', 'We have received your application. Due to the high volume of applications, only shortlisted candidates will be contacted for an interview.')).toBe('Applied');
+    expect(event('Application received', 'Thank you for applying. If you do not hear from us within 2 weeks, please consider your application unsuccessful.')).toBe('Applied');
+    expect(event('Application submitted', 'Your application was successfully submitted. Unfortunately, we cannot respond to every applicant individually.')).toBe('Applied');
+  });
+
+  test('real rejections stay Rejected', () => {
+    expect(event('Your application', 'Thank you for applying. Unfortunately, we have decided not to move forward with your application.')).toBe('Rejected');
+    expect(event('Update', 'After careful review, you were not selected for the next stage.')).toBe('Rejected');
+    expect(event('Update', 'We are unable to offer you the position at this time.')).toBe('Rejected');
+    expect(event('Update', 'We regret to inform you that your application was unsuccessful.')).toBe('Rejected');
+    expect(event('Update', 'Your application has not been successful on this occasion.')).toBe('Rejected');
+    // A rejection that also carries a volume line is still a rejection.
+    expect(event('Update', 'Due to the high volume of applications we reply by email. Unfortunately, we will not be moving forward with your candidacy.')).toBe('Rejected');
   });
 });
 
@@ -154,5 +201,212 @@ test.describe('Gmail sync planning', () => {
   test('extracts plain text from HTML-only emails', () => {
     const html = Buffer.from('<div><p>Hello&nbsp;there</p><style>p{}</style><p>Interview on <b>Monday</b></p></div>').toString('base64url');
     expect(extractBody({ mimeType: 'multipart/alternative', parts: [{ mimeType: 'text/html', body: { data: html } }] })).toBe('Hello there\nInterview on Monday');
+  });
+});
+
+test.describe('batch add from Pending review', () => {
+  const jobs = createSampleJobs(NOW.getTime());
+  const suggestion = (id: string, company: string, role: string, minutesAgo: number, reqId: string | null = null) => ({
+    id,
+    emailId: `email-${id}`,
+    email: { subject: `About ${role}`, from: company },
+    parsed: { ...blank(), company, role, reqId, event: 'Applied' as const, summary: 'Application received' },
+    parser: 'rules' as const,
+    createdAt: new Date(NOW.getTime() - minutesAgo * 60_000).toISOString(),
+  });
+  let n = 0;
+  const build = (s: PendingSuggestion): JobApplication => ({ ...createSampleJobs(NOW.getTime())[0], id: `new-${++n}`, company: s.parsed.company ?? '', role: s.parsed.role ?? '', reqId: s.parsed.reqId ?? undefined });
+
+  test('duplicates are the same Req ID or the same company with nearly the same role', () => {
+    expect(findDuplicateJob(jobs, { company: 'Nimbus Labs Pte Ltd', role: 'Graduate Software Engineer' })?.id).toBe('sample-1');
+    expect(findDuplicateJob(jobs, { company: 'Anything', role: 'Anything', reqId: 'pf-unity-07' })?.id).toBe('sample-2');
+    // A different role at a tracked company is a new job.
+    expect(findDuplicateJob(jobs, { company: 'Nimbus Labs', role: 'Data Analyst Intern' })).toBeNull();
+  });
+
+  test('adds new ones oldest first and skips duplicates of tracked jobs and of each other', () => {
+    const plan = planBatchAdd(
+      jobs,
+      [
+        suggestion('a', 'Vertex Robotics', 'Junior Robotics Software Engineer', 10),
+        suggestion('b', 'Vertex Robotics', 'Junior Robotics Software Engineer', 5), // same job, newer email
+        suggestion('c', 'Nimbus Labs', 'Graduate Software Engineer', 3), // already tracked
+        suggestion('d', 'Orbit Labs', 'QA Intern', 1),
+      ],
+      build,
+    );
+    expect(plan.toAdd.map((a) => a.suggestion.id)).toEqual(['a', 'd']);
+    expect(plan.duplicates.map((d) => [d.suggestion.id, d.existing.company])).toEqual([
+      ['b', 'Vertex Robotics'],
+      ['c', 'Nimbus Labs'],
+    ]);
+  });
+});
+
+test.describe('job boards: real employer and clean role', () => {
+  const parse = (from: string, subject: string, body: string) => parseEmailWithRules({ from, subject, body }, NOW);
+
+  test('Jobstreet: "Your application for <Role> was successfully submitted to <Company>"', () => {
+    const r = parse(
+      'Jobstreet Applications <noreply@jobstreet.com>',
+      'Your application was successfully submitted',
+      'Hi Esther,\n\nYour application for Junior Software Developer was successfully submitted to Boostorder.\n\nGood luck!\nJobstreet',
+    );
+    expect(r.company).toBe('Boostorder');
+    expect(r.role).toBe('Junior Software Developer');
+    expect(r.event).toBe('Applied');
+  });
+
+  test('a job board sender is never the company, even when the employer is not named', () => {
+    const r = parse('Jobstreet Applications <noreply@jobstreet.com>', 'Application update', 'Your application for QA Intern has been received.');
+    expect(r.company).toBeNull();
+    expect(r.role).toBe('QA Intern');
+    for (const name of ['Jobstreet Applications', 'LinkedIn', 'TalentCloud.ai', 'Workday', 'no-reply', 'Indeed Apply']) {
+      expect(cleanCompany(name)).toBeNull();
+    }
+    expect(cleanCompany('Konica Minolta via TalentCloud.ai')).toBe('Konica Minolta');
+  });
+
+  test('roles lose trailing sentence fragments and leading prefixes', () => {
+    expect(cleanRole('Software Engineer was successfully')).toBe('Software Engineer');
+    expect(cleanRole('Junior Software Developer was')).toBe('Junior Software Developer');
+    expect(cleanRole('Graduate Engineer has been received')).toBe('Graduate Engineer');
+    expect(cleanRole('[286264] Application for the position of Odoo Developer (Junior)')).toBe('Odoo Developer (Junior)');
+    expect(cleanRole('QA Engineer at Nimbus Labs')).toBe('QA Engineer');
+    expect(cleanRole('Software Development Engineer in Test')).toBe('Software Development Engineer in Test');
+  });
+
+  test('"Company/Role" is split', () => {
+    expect(normalizeJobFields({ company: 'Boostorder/Software Engineer - .NET', role: null })).toEqual({ company: 'Boostorder', role: 'Software Engineer - .NET' });
+    expect(normalizeJobFields({ company: 'Boostorder', role: 'Boostorder/Software Engineer - .NET' })).toEqual({ company: 'Boostorder', role: 'Software Engineer - .NET' });
+    // A slash inside a title is not a company.
+    expect(normalizeJobFields({ company: 'Nimbus Labs', role: 'UI/UX Designer' })).toEqual({ company: 'Nimbus Labs', role: 'UI/UX Designer' });
+  });
+
+  test('Gemini output gets the same clean-up', () => {
+    const r = sanitizeParsed({ isJobRelated: true, company: 'Jobstreet Applications', role: 'Software Engineer was successfully', event: 'Applied', summary: 'Applied' });
+    expect(r.company).toBeNull();
+    expect(r.role).toBe('Software Engineer');
+    expect(sanitizeParsed({ isJobRelated: true, company: 'Boostorder/Software Engineer - .NET', role: null, summary: 'x' })).toMatchObject({
+      company: 'Boostorder',
+      role: 'Software Engineer - .NET',
+    });
+  });
+
+  test('LinkedIn: title under the header, "<Company> · <Location>" below it', () => {
+    const html = `<html><body><table><tr><td><a href="https://www.linkedin.com/comm/feed/?trk=eml-x&amp;midToken=AQ">LinkedIn</a></td></tr>
+      <tr><td><h2>Your application was sent to Boostorder</h2></td></tr>
+      <tr><td><a href="https://www.linkedin.com/comm/jobs/view/4123?trackingId=abc%3D%3D&amp;refId=x">Software Engineer - .NET</a></td></tr>
+      <tr><td>Boostorder &middot; Kuala Lumpur, Malaysia (On-site)</td></tr>
+      <tr><td>Applied on December 18, 2026</td></tr>
+      <tr><td><a href="https://www.linkedin.com/comm/jobs/view/4123">View job</a></td></tr>
+      <tr><td>This email was intended for Esther Ng (Software Engineer)</td></tr>
+      <tr><td>&copy; 2026 LinkedIn Corporation, 1000 West Maude Avenue</td></tr></table></body></html>`;
+    const body = cleanEmailText(htmlToText(html));
+    expect(body).not.toContain('http');
+    expect(body).not.toContain('intended for');
+    const r = parse('LinkedIn <jobs-noreply@linkedin.com>', 'Esther, your application was sent to Boostorder', body);
+    expect(r).toMatchObject({ company: 'Boostorder', role: 'Software Engineer - .NET', event: 'Applied' });
+  });
+
+  test('LinkedIn plain text and "You applied to <Role> at <Company>" subjects', () => {
+    const plain = 'Your application was sent to Nimbus Labs\n\nGraduate Software Engineer\nNimbus Labs · Singapore (Hybrid)\nApplied on Dec 18\n\nView job: https://www.linkedin.com/comm/jobs/view/1?trk=x';
+    expect(parse('LinkedIn <jobs-noreply@linkedin.com>', 'Your application was sent to Nimbus Labs', plain)).toMatchObject({
+      company: 'Nimbus Labs',
+      role: 'Graduate Software Engineer',
+    });
+    const r = parse('LinkedIn <jobs-noreply@linkedin.com>', 'You applied to QA Engineer at Orbit Labs', 'Thanks for applying.');
+    expect(r).toMatchObject({ company: 'Orbit Labs', role: 'QA Engineer' });
+  });
+});
+
+test.describe('unscored jobs', () => {
+  test('a job added from an email has no score, not a made-up 3', () => {
+    const s = { id: 'p', emailId: 'e', email: { subject: 's', from: 'f' }, parsed: { isJobRelated: true, company: 'Orbit Labs', role: 'QA Intern', reqId: null, event: 'Applied' as const, actionRequired: null, actionDeadline: null, summary: 'x' }, parser: 'rules' as const, createdAt: NOW.toISOString() };
+    expect(jobInputFromSuggestion(s).score).toBeNull();
+  });
+
+  test('CSV import keeps the real score and leaves a blank one unscored', () => {
+    const { rows } = parseJobsCsv('Company,Role,Location,Score,Current Status\nNimbus,QA Engineer,KL,4.4,Applied\nOrbit,Dev Intern,KL,,To Apply\n');
+    expect(rows.map((r) => r.score)).toEqual([4.4, null]);
+  });
+
+  test('averages and sorting ignore unscored jobs', () => {
+    const jobs = createSampleJobs(NOW.getTime()).slice(0, 3).map((j, i) => ({ ...j, score: [4, null, 2][i] }));
+    expect(computeStats(jobs)).toMatchObject({ avg: 3, scored: 2 });
+    expect([...jobs].sort(compareScore).map((j) => j.score)).toEqual([4, 2, null]);
+  });
+});
+
+test.describe('Google Sheets sync', () => {
+  const jobs = (): JobApplication[] => [
+    { id: 'j1', company: 'Nimbus Labs', role: 'Graduate Software Engineer', location: 'Singapore', score: null, status: 'Interview', reqId: undefined, notes: 'Added by Auto-Track from "Interview".', updatedAt: '2026-12-01T00:00:00.000Z' },
+    { id: 'j2', company: 'Orbit Labs', role: 'QA Intern', location: 'KL', score: 3, status: 'Applied', updatedAt: '2026-12-01T00:00:00.000Z' },
+  ];
+  const grid = (...rows: string[][]) => [['Company', 'Role', 'Location', 'Score', 'Current Status', 'Notes', 'Job Link', 'Salary'], ...rows];
+
+  test('adds new rows with the exact score, updates existing ones and never moves status backwards', () => {
+    const plan = planSheetSync(
+      jobs(),
+      grid(
+        ['Nimbus Labs Pte Ltd', 'Graduate Software Engineer', 'Singapore', '4.6', 'Applied', 'Referral from Amy', '', ''],
+        ['Orbit Labs', 'QA Intern', '', '4.1', 'Assessment', '', 'https://orbit.example/jobs/1', ''],
+        ['Vertex Robotics', 'Junior Robotics Software Engineer', 'Penang', '3.8', 'To Apply', 'Dream job', '', 'RM 5k'],
+        ['', '', '', '', '', '', '', ''],
+        ['Missing Role Co', '', '', '', '', '', '', ''],
+      ),
+      NOW.toISOString(),
+    );
+    expect(plan.counts).toEqual({ added: 1, updated: 2, unchanged: 0, skipped: 1 });
+    expect(plan.unmapped).toEqual(['Salary']);
+
+    const nimbus = plan.updated.find((j) => j.id === 'j1')!;
+    expect(nimbus.score).toBe(4.6);
+    expect(nimbus.status).toBe('Interview'); // Sheet says Applied, Gmail already moved it on
+    expect(nimbus.notes).toBe('Referral from Amy\n\nAdded by Auto-Track from "Interview".');
+
+    const orbit = plan.updated.find((j) => j.id === 'j2')!;
+    expect(orbit).toMatchObject({ score: 4.1, status: 'Assessment', url: 'https://orbit.example/jobs/1', location: 'KL' });
+    expect(orbit.activityLog?.at(-1)).toMatchObject({ source: 'sheet', fromStatus: 'Applied', toStatus: 'Assessment' });
+
+    expect(plan.created).toHaveLength(1);
+    expect(plan.created[0]).toMatchObject({ company: 'Vertex Robotics', score: 3.8, status: 'To Apply', location: 'Penang', notes: 'Dream job', sheetNotes: 'Dream job' });
+  });
+
+  test('a second sync with the same Sheet changes nothing, and JobFlow notes survive Sheet edits', () => {
+    const first = planSheetSync(jobs(), grid(['Nimbus Labs', 'Graduate Software Engineer', 'Singapore', '4.6', 'Interview', 'Referral', '', '']), NOW.toISOString());
+    const synced = jobs().map((j) => first.updated.find((u) => u.id === j.id) ?? j);
+    const again = planSheetSync(synced, grid(['Nimbus Labs', 'Graduate Software Engineer', 'Singapore', '4.6', 'Interview', 'Referral', '', '']), NOW.toISOString());
+    expect(again.counts).toEqual({ added: 0, updated: 0, unchanged: 1, skipped: 0 });
+
+    // The Sheet's note changes; the Auto-Track note written in JobFlow stays below it.
+    const edited = planSheetSync(synced, grid(['Nimbus Labs', 'Graduate Software Engineer', 'Singapore', '4.6', 'Interview', 'Referral from Amy, call Fri', '', '']), NOW.toISOString());
+    expect(edited.updated[0].notes).toBe('Referral from Amy, call Fri\n\nAdded by Auto-Track from "Interview".');
+  });
+
+  test('blank cells keep JobFlow values, duplicates in the Sheet are skipped, a missing header is reported', () => {
+    const plan = planSheetSync(
+      jobs(),
+      grid(['Orbit Labs', 'QA Intern', '', '', '', '', '', ''], ['Orbit Labs', 'QA Intern', 'Remote', '5', 'Offer', '', '', '']),
+      NOW.toISOString(),
+    );
+    expect(plan.counts).toEqual({ added: 0, updated: 0, unchanged: 1, skipped: 1 });
+    expect(planSheetSync(jobs(), [['Employer', 'Score'], ['Orbit', '4']]).missingRequired).toEqual(['role']);
+  });
+
+  test('status rules', () => {
+    expect(sheetShouldChangeStatus('Applied', 'Interview')).toBe(true);
+    expect(sheetShouldChangeStatus('Interview', 'Applied')).toBe(false);
+    expect(sheetShouldChangeStatus('Interview', 'Rejected')).toBe(true);
+    expect(sheetShouldChangeStatus('Offer', 'Rejected')).toBe(false);
+    expect(sheetShouldChangeStatus('On Hold', 'Interview')).toBe(true);
+    expect(sheetShouldChangeStatus('Applied', 'To Apply')).toBe(false);
+  });
+
+  test('notes merge', () => {
+    expect(mergeNotes(undefined, undefined, 'From sheet')).toBe('From sheet');
+    expect(mergeNotes('From sheet', 'From sheet', 'From sheet')).toBe('From sheet');
+    expect(mergeNotes('Old sheet\n\nMine', 'Old sheet', 'New sheet')).toBe('New sheet\n\nMine');
+    expect(mergeNotes('Mine', undefined, undefined)).toBe('Mine');
   });
 });

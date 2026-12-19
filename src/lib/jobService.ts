@@ -27,6 +27,7 @@ export interface JobRepository {
   listPending(): Promise<PendingSuggestion[]>;
   savePending(items: PendingSuggestion[]): Promise<void>;
   removePending(id: string): Promise<void>;
+  removePendingMany(ids: string[]): Promise<void>;
 }
 
 export const LOCAL_STORAGE_KEY = 'jobflow:jobs:v1';
@@ -36,13 +37,21 @@ export function buildJob(input: JobInput, id: string = newId()): JobApplication 
   return { ...normalizeInput(input), id, updatedAt: new Date().toISOString() };
 }
 
-/** Trims strings, drops empty optional fields and clamps the score to 1–5 with one decimal. */
+/** A 1–5 score with one decimal, or null when missing or not a number. */
+export function normalizeScore(value: unknown): number | null {
+  if (value === null || value === undefined || (typeof value === 'string' && !value.trim())) return null;
+  const n = typeof value === 'number' ? value : parseFloat(String(value));
+  if (!Number.isFinite(n)) return null;
+  return Math.min(5, Math.max(1, Math.round(n * 10) / 10));
+}
+
+/** Trims strings, drops empty optional fields and clamps the score to 1–5 with one decimal (null stays unscored). */
 export function normalizeInput(input: JobInput): JobInput {
   const opt = (v?: string) => {
     const t = v?.trim();
     return t ? t : undefined;
   };
-  const score = Math.min(5, Math.max(1, Math.round(Number(input.score) * 10) / 10 || 1));
+  const score = normalizeScore(input.score);
   const result: JobInput = {
     company: input.company.trim(),
     role: input.role.trim(),
@@ -132,6 +141,10 @@ export function createLocalRepository(storageOverride?: Storage): JobRepository 
     async removePending(id) {
       writePending(readPending().filter((p) => p.id !== id));
     },
+    async removePendingMany(ids) {
+      const drop = new Set(ids);
+      writePending(readPending().filter((p) => !drop.has(p.id)));
+    },
   };
 }
 
@@ -179,6 +192,13 @@ export function createFirestoreRepository(db: Firestore, uid: string): JobReposi
     },
     async removePending(id) {
       await deleteDoc(doc(pendingCol, id));
+    },
+    async removePendingMany(ids) {
+      for (let i = 0; i < ids.length; i += BATCH_LIMIT) {
+        const batch = writeBatch(db);
+        for (const id of ids.slice(i, i + BATCH_LIMIT)) batch.delete(doc(pendingCol, id));
+        await batch.commit();
+      }
     },
   };
 }

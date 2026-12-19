@@ -106,6 +106,8 @@ npm run dev          # http://localhost:3000 (runs in demo mode with no setup)
 | `GOOGLE_REDIRECT_URI` | Phase 2. `<site>/api/gmail/callback`, registered on the OAuth client |
 | `FIREBASE_PROJECT_ID` / `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY` | Phase 2. Firebase service account for the Admin SDK |
 | `CRON_SECRET` | Phase 2. Protects the daily cron call to `/api/sync-emails`; Vercel sends it automatically |
+| `GOOGLE_SHEET_ID` | Google Sheets sync. The ID in the Sheet's URL; share the Sheet with `FIREBASE_CLIENT_EMAIL` |
+| `GOOGLE_SHEET_RANGE` | Optional. Defaults to `A1:Z` on the first tab, e.g. `Sheet1!A1:Z` |
 
 Firebase web config values are public identifiers, not secrets; access is protected by the Firestore rules. The Gemini, cron and Google OAuth values **are** secrets: never prefix them with `NEXT_PUBLIC_`.
 
@@ -176,6 +178,34 @@ Setup:
 
 > While the OAuth consent screen is in **Testing** mode, Google expires refresh tokens after 7 days, so the Sync Center will ask you to reconnect about once a week. Moving the app to **In production** without verification avoids that for personal use, at the cost of an "unverified app" warning when you connect.
 
+## Google Sheets sync
+
+Keep your job list in a Google Sheet and JobFlow follows it, so there is no CSV export and import. The Sheet is the source of truth for **which jobs exist** and their **score, location, link, Req ID and notes**; Gmail Auto-Track keeps the **status** current and never touches the score.
+
+```
+Google Sheet ──► "Sync Sheets now" (/sync) or daily cron, before Gmail ──► /api/sync-sheets
+                 (read-only, Firebase service account, Sheets REST API)          ▼
+                          upsert users/{uid}/jobs: match by Req ID, then company + role
+```
+
+How rows are applied:
+
+- **Columns** are matched by header name, case-insensitive: *Company*, *Role* (or Position, Job Title), *Location*, *Score* (or Match Score), *Status* (or Current Status, Stage), *Req ID* (or Job ID), *URL* (or Link) and *Notes*. Company and Role are required. Other columns are ignored and listed in the Sync Center.
+- **New rows** become jobs with exactly the Sheet's values. A blank Score stays **unscored** (shown as —), never a made-up 3.
+- **Existing jobs** (same Req ID, or same company with nearly the same role) take the Sheet's score, location, link and Req ID. A blank cell keeps what JobFlow has.
+- **Status only moves forward.** If the Sheet still says *Applied* but Gmail already moved the job to *Interview*, it stays at Interview. *Rejected* and *On Hold* in the Sheet apply; an *Offer* or *Rejected* already in JobFlow is kept.
+- **Notes**: the Sheet's notes come first, and anything you wrote in JobFlow is kept below them.
+- **Nothing is deleted.** Removing a row from the Sheet leaves the job in JobFlow. A row that repeats a job earlier in the Sheet is skipped.
+- Every change is written to the job's activity log ("Updated from Google Sheets: score, status Applied → Assessment").
+
+Setup:
+
+1. In [Google Cloud Console](https://console.cloud.google.com) (the Firebase project): *APIs & Services → Library* → enable the **Google Sheets API**.
+2. Open your Sheet → **Share** → add the service account email (`FIREBASE_CLIENT_EMAIL`, ends in `iam.gserviceaccount.com`) as a **Viewer**. JobFlow only reads the Sheet.
+3. Set `GOOGLE_SHEET_ID` (and optionally `GOOGLE_SHEET_RANGE`) in `.env.local` and on Vercel. It also needs the Firebase service account variables and `GEMINI_ALLOWED_EMAILS` from Phase 2.
+4. Republish [`firestore.rules`](firestore.rules) (unscored jobs, server-only `sheetConnections`).
+5. Open `/sync`, signed in, and click **Sync Sheets now**. From then on the daily cron syncs the Sheet every morning, before Gmail.
+
 ## Scripts
 
 | Command | What it does |
@@ -184,7 +214,7 @@ Setup:
 | `npm run build` | Production build (type-checks and prerenders) |
 | `npm run lint` | ESLint |
 | `npm run typecheck` | `tsc --noEmit` |
-| `npm run test:e2e` | Build, start on port 3100 in demo mode, and run Playwright |
+| `npm run test:e2e` | Build, start on port 3200 in demo mode, and run Playwright |
 | `npm run test:e2e:ui` | Playwright UI mode |
 
 ## Testing

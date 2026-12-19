@@ -1,4 +1,4 @@
-import { ArrowRight, FileSpreadsheet, Mail, PenLine } from 'lucide-react';
+import { ArrowRight, FileSpreadsheet, Mail, PenLine, Sheet } from 'lucide-react';
 import { formatDateTime } from '@/lib/status';
 import type { ActivityLogEntry, ActivitySource } from '@/types/job';
 import { AutoTrackBadge, StatusBadge } from './ui';
@@ -7,6 +7,7 @@ const SOURCE: Record<ActivitySource, { icon: typeof Mail; label: string }> = {
   email_ai: { icon: Mail, label: 'Email' },
   manual: { icon: PenLine, label: 'You' },
   csv: { icon: FileSpreadsheet, label: 'CSV import' },
+  sheet: { icon: Sheet, label: 'Google Sheets' },
 };
 
 /** Newest-first history of a job: Auto-Track emails, manual status changes and imports. */

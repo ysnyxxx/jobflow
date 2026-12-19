@@ -1,28 +1,29 @@
 import Papa from 'papaparse';
 import { JOB_STATUSES, type JobApplication, type JobInput, type JobStatus } from '@/types/job';
-import { buildJob, normalizeInput } from './jobService';
+import { buildJob, normalizeInput, normalizeScore } from './jobService';
 import { appendLog, pickAutoFields } from './autoTrackService';
 
 /** Column headers used for export. Import accepts these plus common aliases. */
 export const CSV_HEADERS = ['Company', 'Role', 'Req ID', 'Location', 'Score', 'Current Status', 'URL', 'Notes', 'Updated At'] as const;
 
-const ALIASES: Record<keyof JobInput, string[]> = {
+/** Header names accepted for each field, in CSV import and Google Sheets sync. */
+export const COLUMN_ALIASES: Record<keyof JobInput, string[]> = {
   company: ['company', 'company name', 'employer', 'organisation', 'organization'],
-  role: ['role', 'position', 'title', 'job title', 'job'],
+  role: ['role', 'position', 'title', 'job title', 'job', 'job role', 'position title'],
   reqId: ['req id', 'reqid', 'req', 'requisition id', 'job id', 'reference'],
   location: ['location', 'city', 'office'],
   score: ['score', 'match score', 'match', 'rating', 'priority'],
-  status: ['current status', 'status', 'stage'],
+  status: ['current status', 'status', 'stage', 'application status'],
   url: ['url', 'link', 'job url', 'job link', 'posting'],
   notes: ['notes', 'note', 'comments', 'comment'],
 };
 
-const norm = (s: string) => s.trim().toLowerCase().replace(/[_\-]+/g, ' ').replace(/\s+/g, ' ');
+export const norm = (s: string) => s.trim().toLowerCase().replace(/[_\-]+/g, ' ').replace(/\s+/g, ' ');
 
 export function toCsv(jobs: JobApplication[]): string {
   return Papa.unparse({
     fields: [...CSV_HEADERS],
-    data: jobs.map((j) => [j.company, j.role, j.reqId ?? '', j.location, j.score.toFixed(1), j.status, j.url ?? '', j.notes ?? '', j.updatedAt]),
+    data: jobs.map((j) => [j.company, j.role, j.reqId ?? '', j.location, j.score === null ? '' : j.score.toFixed(1), j.status, j.url ?? '', j.notes ?? '', j.updatedAt]),
   });
 }
 
@@ -48,8 +49,8 @@ export interface ParsedCsv {
 export function parseJobsCsv(text: string): ParsedCsv {
   const result = Papa.parse<Record<string, string>>(text, { header: true, skipEmptyLines: 'greedy' });
   const headers = result.meta.fields ?? [];
-  const columnFor = (field: keyof JobInput) => headers.find((h) => ALIASES[field].includes(norm(h)));
-  const cols = Object.fromEntries((Object.keys(ALIASES) as (keyof JobInput)[]).map((f) => [f, columnFor(f)])) as Record<keyof JobInput, string | undefined>;
+  const columnFor = (field: keyof JobInput) => headers.find((h) => COLUMN_ALIASES[field].includes(norm(h)));
+  const cols = Object.fromEntries((Object.keys(COLUMN_ALIASES) as (keyof JobInput)[]).map((f) => [f, columnFor(f)])) as Record<keyof JobInput, string | undefined>;
   const get = (row: Record<string, string>, f: keyof JobInput) => (cols[f] ? (row[cols[f]!] ?? '').trim() : '');
 
   let invalid = 0;
@@ -61,13 +62,12 @@ export function parseJobsCsv(text: string): ParsedCsv {
       invalid++;
       continue;
     }
-    const rawScore = parseFloat(get(row, 'score'));
     rows.push(
       normalizeInput({
         company,
         role,
         location: get(row, 'location') || 'Unspecified',
-        score: Number.isFinite(rawScore) ? rawScore : 3,
+        score: normalizeScore(get(row, 'score')),
         status: parseStatus(get(row, 'status')),
         reqId: get(row, 'reqId'),
         url: get(row, 'url'),
@@ -124,7 +124,7 @@ export function mergeImportedJobs(existing: JobApplication[], incoming: JobInput
       company: row.company,
       role: row.role,
       location: row.location === 'Unspecified' ? match.location : row.location,
-      score: row.score,
+      score: row.score ?? match.score,
       status: row.status,
       reqId: row.reqId ?? match.reqId,
       url: row.url ?? match.url,

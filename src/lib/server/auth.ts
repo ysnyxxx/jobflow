@@ -18,14 +18,14 @@ export type AuthResult = { ok: true; user: VerifiedUser } | { ok: false; respons
  * Gmail features need a verified Firebase user on the allowlist. Unlike Gemini parsing, an empty
  * allowlist does not mean "anyone": reading someone's inbox must be opted into explicitly.
  */
-export async function requireGmailUser(request: Request): Promise<AuthResult> {
+export async function requireGmailUser(request: Request, feature = 'Gmail sync'): Promise<AuthResult> {
   const user = await userFromRequest(request);
   if (!user) return { ok: false, response: Response.json({ error: 'Sign in first.' }, { status: 401 }) };
   if (!allowedEmails().length) {
-    return { ok: false, response: Response.json({ error: 'Gmail sync is disabled: set GEMINI_ALLOWED_EMAILS on the server.' }, { status: 403 }) };
+    return { ok: false, response: Response.json({ error: `${feature} is disabled: set GEMINI_ALLOWED_EMAILS on the server.` }, { status: 403 }) };
   }
   if (!isAllowedEmail(user.email)) {
-    return { ok: false, response: Response.json({ error: 'This account is not allowed to use Gmail sync.' }, { status: 403 }) };
+    return { ok: false, response: Response.json({ error: `This account is not allowed to use ${feature}.` }, { status: 403 }) };
   }
   return { ok: true, user };
 }

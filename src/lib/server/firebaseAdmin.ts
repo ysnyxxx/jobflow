@@ -16,7 +16,7 @@ export function missingAdminEnv(): string[] {
 }
 
 /** Vercel and .env files often store the key with literal "\n" and surrounding quotes. */
-function privateKey(): string {
+export function adminPrivateKey(): string {
   return process.env
     .FIREBASE_PRIVATE_KEY!.trim()
     .replace(/^"|"$/g, '')
@@ -35,7 +35,7 @@ export function getAdminDb(): Firestore | null {
             credential: cert({
               projectId: process.env.FIREBASE_PROJECT_ID!.trim(),
               clientEmail: process.env.FIREBASE_CLIENT_EMAIL!.trim(),
-              privateKey: privateKey(),
+              privateKey: adminPrivateKey(),
             }),
           },
           APP_NAME,

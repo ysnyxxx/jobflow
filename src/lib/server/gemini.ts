@@ -1,4 +1,5 @@
 import { EMAIL_EVENTS, isEmailEvent, type EmailInput, type ParsedEmail } from '@/types/job';
+import { JOB_PLATFORMS, normalizeJobFields } from '@/lib/jobFields';
 
 /*
  * Gemini email parser using the REST API with a JSON response schema.
@@ -38,9 +39,24 @@ function instructions(today: string): string {
     'You extract job application status updates from emails for a personal job tracker.',
     `Today is ${today}. Resolve relative dates ("by Friday", "within 5 days") against today.`,
     'Event meanings: Applied = application received/confirmed; Assessment = online test, coding challenge, take-home, HireVue or on-demand video interview;',
-    'Interview = invitation to schedule or attend a live interview; Offer = job offer; Rejected = not moving forward; On Hold = process paused.',
+    'Interview = invitation to schedule or attend a live interview; Offer = job offer; On Hold = process paused.',
+    'Rejected = the email communicates a negative decision about THIS candidate or application, e.g. "we have decided not to move forward with your application",',
+    '"you were not selected", "we are unable to offer you the position", "we regret to inform you that your application was unsuccessful".',
+    'Applied = the email confirms an application was submitted or received. Classify it as Applied even when it also contains a generic',
+    'response-volume disclaimer such as "unfortunately, we may not be able to reply to every applicant", "due to the high volume of applications",',
+    '"only shortlisted / qualified candidates will be notified" or "if you do not hear from us within 2 weeks". Words like "unfortunately" or',
+    '"unsuccessful" inside such a disclaimer are NOT a rejection. When in doubt between Applied and Rejected, choose Rejected only if the',
+    'email clearly states a decision has been made about this application.',
     'Use null for event when the email is job related but signals none of these. Marketing, newsletters and job alerts are not job related.',
     'Never invent a company, role or ID that is not in the email.',
+    `company is the hiring employer. Never use a job board, ATS or sender platform as company (${JOB_PLATFORMS.join(', ')}), nor a no-reply sender name such as "Jobstreet Applications".`,
+    'When the sender is such a platform, find the employer in the subject or body, e.g. "submitted to <Company>", "sent to <Company>", "<Role> at <Company>",',
+    '"<Company> has received your application". If the employer is not named anywhere, use null for company.',
+    'role is only the job title, e.g. "Junior Software Developer": never include sentence fragments such as "was", "was successfully submitted", "has been",',
+    'or prefixes such as "Application for", "the position of", "[286264]". Never put company and role in one field:',
+    '"Boostorder/Software Engineer - .NET" means company "Boostorder" and role "Software Engineer - .NET".',
+    'LinkedIn confirmations (from jobs-noreply@linkedin.com, "Your application was sent to <Company>"): the job title is the line directly under that',
+    'header and the next line is "<Company> · <Location>"; ignore lines such as "View job", "Manage applications" and "Applied on <date>".',
   ].join(' ');
 }
 
@@ -58,8 +74,8 @@ export function sanitizeParsed(raw: unknown): ParsedEmail {
   const deadline = cleanString(r.actionDeadline, 10);
   return {
     isJobRelated: r.isJobRelated === true,
-    company: cleanString(r.company, 120),
-    role: cleanString(r.role, 160),
+    // Same clean-up as the rule parser: no job boards as company, no sentence fragments in role.
+    ...normalizeJobFields({ company: cleanString(r.company, 120), role: cleanString(r.role, 160) }),
     reqId: cleanString(r.reqId, 60),
     event: isEmailEvent(r.event) ? r.event : null,
     actionRequired: cleanString(r.actionRequired, 200),

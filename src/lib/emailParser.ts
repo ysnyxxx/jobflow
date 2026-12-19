@@ -1,4 +1,6 @@
 import type { EmailEvent, EmailInput, ParsedEmail } from '@/types/job';
+import { cleanEmailText } from './emailText';
+import { PLATFORM_DOMAIN, cleanCompany, cleanRole, looksLikeRole, normalizeJobFields } from './jobFields';
 
 /*
  * Deterministic, rule-based email parser. It is the fallback when Gemini is not configured
@@ -11,9 +13,14 @@ const DAY = 24 * 60 * 60 * 1000;
 const EVENT_RULES: { event: EmailEvent; patterns: RegExp[] }[] = [
   {
     event: 'Rejected',
+    // Runs on text with response-volume disclaimers removed (see stripDisclaimers).
     patterns: [
       /\bunfortunately\b/i,
       /\bregret to inform\b/i,
+      /\b(?:have|has) not been (?:selected|successful|shortlisted)\b/i,
+      /\bnot (?:been )?selected\b/i,
+      /\bunable to offer you\b/i,
+      /\bwill not be offering\b/i,
       /\b(?:not|won't|will not) (?:be )?(?:moving|proceeding|progressing) (?:forward|further|ahead)?/i,
       /\bdecided (?:not )?to (?:move|proceed|pursue) (?:forward )?with other candidates\b/i,
       /\bother candidates\b/i,
@@ -59,12 +66,36 @@ const EVENT_RULES: { event: EmailEvent; patterns: RegExp[] }[] = [
     event: 'Applied',
     patterns: [
       /\bapplication (?:has been )?(?:received|submitted)\b/i,
+      /\bapplication\b[^.\n]{0,80}\b(?:successfully )?(?:submitted|received)\b/i,
       /\bthank you for (?:your )?appl(?:ying|ication)\b/i,
       /\bwe(?:'ve| have) received your application\b/i,
       /\bthanks for applying\b/i,
+      /\byour application was sent to\b/i,
+      /\byou applied (?:to|for)\b/i,
+      /\bapplication (?:was|has been) (?:successfully )?(?:sent|submitted|received|delivered)\b/i,
     ],
   },
 ];
+
+/**
+ * Sentences that look negative but only describe recruiting volume, e.g. "unfortunately, we may not
+ * be able to personally answer each one" or "only qualified candidates will be notified". They are
+ * common in application confirmations and say nothing about this candidate, so they are removed
+ * before event detection.
+ */
+const DISCLAIMERS: RegExp[] = [
+  /\b(?:not|unable to|cannot|can't|won't) (?:be able to )?(?:personally |individually )?(?:reply|respond|answer|get back|contact|acknowledge)\w*(?: to)? (?:each|every|all|individual)/i,
+  /\bonly (?:the )?(?:qualified|shortlisted|short-listed|successful|selected|suitable|matching) (?:candidates|applicants|applications|profiles)\b/i,
+  /\b(?:due to|because of|given) (?:the )?(?:high|large|overwhelming|significant) (?:volume|number) of (?:applications|applicants|responses|candidates)\b/i,
+  /\bif you (?:do not|don't|have not|haven't|did not|didn't) (?:hear|heard|receive)\b/i,
+];
+
+export function stripDisclaimers(text: string): string {
+  return text
+    .split(/(?<=[.!?])\s+|\n+/)
+    .filter((sentence) => !DISCLAIMERS.some((d) => d.test(sentence)))
+    .join('\n');
+}
 
 const JOB_HINTS = /\b(?:application|applied|position|role|recruit(?:er|ing|ment)|candidate|hiring|talent acquisition|job)\b/i;
 
@@ -121,45 +152,100 @@ export function findDeadline(text: string, now: Date = new Date()): string | nul
   return null;
 }
 
-const SENDER_NOISE = /\b(?:recruiting|recruitment|careers?|talent(?: acquisition)?|hiring(?: team)?|hr|human resources|jobs|team|no-?reply|notifications?|via \w+)\b/gi;
+const SENDER_NOISE = /\b(?:recruiting|recruitment|careers?|talent(?: acquisition)?|hiring(?: team)?|hr|human resources|jobs|team|no-?reply|notifications?)\b|\bvia\s+[\w.-]+/gi;
 
-/** "Nimbus Labs Recruiting <careers@nimbuslabs.com>" → "Nimbus Labs". */
+/** "Nimbus Labs Recruiting <careers@nimbuslabs.com>" → "Nimbus Labs". Null for job boards and ATS senders. */
 function companyFromSender(from: string): string | null {
   const name = from.replace(/<[^>]*>/g, '').replace(/["']/g, '').trim();
   if (name && !name.includes('@')) {
     const cleaned = name.replace(SENDER_NOISE, '').replace(/\s{2,}/g, ' ').replace(/^[\s,|-]+|[\s,|-]+$/g, '');
-    if (cleaned.length >= 2) return cleaned;
+    if (cleaned.length >= 2) return cleanCompany(cleaned);
   }
+  if (PLATFORM_DOMAIN.test(from)) return null;
   const domain = from.match(/@([a-z0-9-]+)\./i)?.[1];
-  if (domain && !/^(gmail|outlook|hotmail|yahoo|workday|myworkday|greenhouse|lever|smartrecruiters|icims|successfactors)$/i.test(domain)) {
-    return domain.charAt(0).toUpperCase() + domain.slice(1);
+  if (domain && !/^(gmail|outlook|hotmail|yahoo|live|icloud)$/i.test(domain)) {
+    return cleanCompany(domain.charAt(0).toUpperCase() + domain.slice(1));
   }
   return null;
 }
 
+/** A capitalised name of up to 7 words on one line: "Boostorder", "Konica Minolta Business Solutions (M) Sdn Bhd". */
+const NAME = "([A-Z0-9][\\w&'’()-]*(?:\\.[A-Za-z0-9]+)*(?:[ \\t]+(?:[A-Z0-9&(][\\w&'’()-]*(?:\\.[A-Za-z0-9]+)*|of|and|de|du|la|&)){0,6})";
+
+/** Where job boards name the employer, strongest first. */
+const COMPANY_IN_TEXT: RegExp[] = [
+  new RegExp(`\\b(?:submitted|sent|forwarded|delivered)\\s+to\\s+${NAME}`),
+  new RegExp(`\\byour application (?:to|with)\\s+${NAME}`),
+  new RegExp(`(?:^|\\n|[.!]\\s)${NAME}\\s+(?:has\\s+)?(?:received|reviewed) your application`),
+  new RegExp(`\\b(?:applied|applying) (?:to|for)\\s+[^\\n]+?\\s+at\\s+${NAME}`),
+  new RegExp(`\\binterest in (?:joining |working (?:at|with|for) )?${NAME}`),
+  new RegExp(`\\b(?:at|with|from|join)\\s+${NAME}`, 'g'),
+];
+
+const NOT_A_COMPANY = /^(?:The|We|Our|You|Your|This|That|Please|Thank|Thanks|Hi|Dear|Applied|Application|Regards|Best|Team|Unfortunately|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Jan\w*|Feb\w*|Mar\w*|Apr\w*|May|Jun\w*|Jul\w*|Aug\w*|Sep\w*|Oct\w*|Nov\w*|Dec\w*)\b/;
+
 function companyFromText(text: string): string | null {
-  const m = text.match(/\b(?:at|with|from|join)\s+([A-Z][\w&.'-]*(?:\s+[A-Z][\w&.'-]*){0,3})/);
-  if (!m) return null;
-  const name = m[1].replace(/[.,]+$/, '').trim();
-  return /^(?:The|We|Our|You|Your|This|Please)$/.test(name) ? null : name;
+  for (const re of COMPANY_IN_TEXT) {
+    const matches = re.global ? [...text.matchAll(re)] : [text.match(re)];
+    for (const m of matches) {
+      const name = m?.[1]?.trim();
+      if (!name || NOT_A_COMPANY.test(name) || looksLikeRole(name)) continue;
+      const company = cleanCompany(name);
+      if (company) return company;
+    }
+  }
+  return null;
 }
 
-function clean(value: string | undefined): string | null {
-  const v = value?.replace(/\s+/g, ' ').replace(/^[\s"'“”-]+|[\s"'“”.,-]+$/g, '').trim();
-  return v && v.length >= 2 && v.length <= 80 ? v : null;
+const LINKEDIN_HEADER = /\byour application was sent to\s+([^\n]+)/i;
+const GENERIC_LINE = /^(?:view (?:job|similar jobs?|application)|manage (?:your )?applications?|applied on\b|applied\b|see (?:all|more)|now,? |track your|you applied|your application|your profile|easy apply|top job picks|jobs? you may be interested|linkedin\b|\d+ (?:applicants?|days?|weeks?|hours?))/i;
+
+/**
+ * LinkedIn: "Your application was sent to <Company>", then the title on its own line, then
+ * "<Company> · <Location>", then "Applied on <date>".
+ */
+function fromLinkedIn(subject: string, body: string): { company: string | null; role: string | null } | null {
+  const header = body.match(LINKEDIN_HEADER) ?? subject.match(LINKEDIN_HEADER);
+  if (!header) return null;
+  let company = cleanCompany(header[1].replace(/[.!]+\s*$/, ''));
+  const lines = body
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const start = lines.findIndex((l) => LINKEDIN_HEADER.test(l));
+  let role: string | null = null;
+  for (const line of lines.slice(start + 1, start + 8)) {
+    const dotted = line.match(/^(.+?)\s+·\s+.+$/); // "<Company> · <Location>"
+    if (dotted) {
+      company ??= cleanCompany(dotted[1]);
+      continue;
+    }
+    if (GENERIC_LINE.test(line) || (company && line.toLowerCase() === company.toLowerCase())) continue;
+    role = cleanRole(line);
+    if (role) break;
+  }
+  // "You applied to <Role> at <Company>" style subjects.
+  const applied = subject.match(/\byou applied (?:to|for)\s+(.+?)\s+at\s+(.+)$/i);
+  if (applied) {
+    role ??= cleanRole(applied[1]);
+    company ??= cleanCompany(applied[2]);
+  }
+  return { company, role };
 }
 
 function findRole(subject: string, body: string): string | null {
   const text = `${subject}\n${body}`;
   const patterns = [
-    /\bfor (?:the |our )?(?:position of |role of )?([A-Z][^\n.,;:()]{2,80}?)\s+(?:position|role|opening|vacancy)\b/,
+    // "Your application for Junior Software Developer was successfully submitted"
+    /\b(?:application|applied) (?:for|to) (?:the )?(?:position of |role of )?([A-Z][^\n]{2,100}?)\s+(?:was|has been|is|have been)\s+(?:successfully\s+)?(?:submitted|sent|received|delivered)/,
+    /\byou applied (?:for|to) (?:the )?([A-Z][^\n]{2,100}?)\s+(?:at|with)\s+/i,
+    /\bfor (?:the |our )?(?:position of |role of )?([A-Z][^\n.,;:]{2,80}?)\s+(?:position|role|opening|vacancy)\b/,
     /\b(?:position|role)(?: of)?:\s*([^\n.;]{2,80})/i,
-    /\bapplication for (?:the )?([A-Z][^\n.,;:()]{2,80}?)(?:\s+(?:position|role)|\s+at\b|\s*[-–—|(]|$)/m,
-    /\b(?:position|role) of ([A-Z][^\n.,;:()]{2,80}?)(?:\s+at\b|[.,\n])/,
+    /\bapplication for (?:the )?([A-Z][^\n.,;:()]{2,80}?)(?:\s+(?:position|role)|\s+at\b|\s+(?:was|has been|is)\b|\s*[-–—|(]|$)/m,
+    /\b(?:position|role) of ([A-Z][^\n.,;:]{2,80}?)(?:\s+at\b|[.,\n]|$)/,
   ];
   for (const re of patterns) {
-    const m = text.match(re);
-    const role = clean(m?.[1]);
+    const role = cleanRole(text.match(re)?.[1]);
     if (role) return role;
   }
   return null;
@@ -189,13 +275,23 @@ function actionFor(event: EmailEvent | null, deadline: string | null): string | 
   }
 }
 
+/** Company and role: LinkedIn's layout first, then the sender (unless it is a job board), then the text. */
+function findJobFields(subject: string, body: string, from: string): { company: string | null; role: string | null } {
+  const text = `${subject}\n${body}`;
+  const linkedIn = fromLinkedIn(subject, body);
+  const company = linkedIn?.company ?? companyFromSender(from) ?? companyFromText(text);
+  const role = linkedIn?.role ?? findRole(subject, body);
+  return normalizeJobFields({ company, role });
+}
+
 export function parseEmailWithRules(email: EmailInput, now: Date = new Date()): ParsedEmail {
   const subject = email.subject ?? '';
-  const body = email.body ?? '';
+  const body = cleanEmailText(email.body ?? '');
   const from = email.from ?? '';
   const text = `${subject}\n${body}`;
 
-  const event = EVENT_RULES.find((r) => r.patterns.some((p) => p.test(text)))?.event ?? null;
+  const signal = stripDisclaimers(text);
+  const event = EVENT_RULES.find((r) => r.patterns.some((p) => p.test(signal)))?.event ?? null;
   const isJobRelated = event !== null || JOB_HINTS.test(text);
   if (!isJobRelated) {
     return { isJobRelated: false, company: null, role: null, reqId: null, event: null, actionRequired: null, actionDeadline: null, summary: 'Not a job application email.' };
@@ -205,8 +301,7 @@ export function parseEmailWithRules(email: EmailInput, now: Date = new Date()): 
   const deadline = event === 'Assessment' || event === 'Interview' || event === 'Offer' ? findDeadline(body || subject, now) : null;
   return {
     isJobRelated: true,
-    company: companyFromSender(from) ?? companyFromText(text),
-    role: findRole(subject, body),
+    ...findJobFields(subject, body, from),
     reqId: findReqId(text),
     event,
     actionRequired: actionFor(event, deadline),

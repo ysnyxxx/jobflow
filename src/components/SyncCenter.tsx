@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Bot, Cpu, Inbox, Link2, Mail, Play, Plus, ScanText, X } from 'lucide-react';
 import {
   emailIdFor,
@@ -18,6 +18,7 @@ import { fetchParserStatus, parseEmail, type ParseEmailResponse, type ParserStat
 import { deadlineInfo, timeAgo } from '@/lib/status';
 import type { EmailInput, ParserKind, PendingSuggestion } from '@/types/job';
 import GmailSyncCard, { GmailSyncDemoCard } from './GmailSyncCard';
+import SheetsSyncCard, { SheetsSyncDemoCard } from './SheetsSyncCard';
 import { useJobs } from './Providers';
 import { useToast } from './Toast';
 import { PageHeader, Panel, Skeleton, StatusBadge, btnGhost, btnPrimary, btnSecondary, inputCls } from './ui';
@@ -345,7 +346,40 @@ function PasteEmail({ geminiActive }: { geminiActive: boolean }) {
 // Pending review
 // ---------------------------------------------------------------------------
 
-function PendingItem({ s }: { s: PendingSuggestion }) {
+/** Native checkbox with a 24×24 px hit area (WCAG 2.2 target size). */
+function Checkbox({
+  checked,
+  indeterminate = false,
+  onChange,
+  label,
+  children,
+}: {
+  checked: boolean;
+  indeterminate?: boolean;
+  onChange: (checked: boolean) => void;
+  label?: string;
+  children?: React.ReactNode;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = indeterminate;
+  }, [indeterminate]);
+  return (
+    <label className="inline-flex min-h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center gap-2 rounded text-sm font-medium text-fg">
+      <input
+        ref={ref}
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        aria-label={label}
+        className="focus-ring h-4 w-4 cursor-pointer rounded accent-ink"
+      />
+      {children}
+    </label>
+  );
+}
+
+function PendingItem({ s, selected, onSelect }: { s: PendingSuggestion; selected: boolean; onSelect: (checked: boolean) => void }) {
   const { jobs, addPendingAsJob, linkPendingToJob, dismissPending } = useJobs();
   const uid = useId();
   const options = useMemo(() => {
@@ -361,49 +395,79 @@ function PendingItem({ s }: { s: PendingSuggestion }) {
   };
 
   return (
-    <li className="py-4 first:pt-0 last:pb-0" data-testid="pending-item">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="text-sm font-medium text-fg">
-          {s.parsed.company ?? 'Unknown company'} · {s.parsed.role ?? 'Unknown role'}
-        </p>
-        {s.parsed.event && <StatusBadge status={s.parsed.event} />}
-        <ParserBadge parser={s.parser} />
+    <li className="flex gap-3 py-4 first:pt-0 last:pb-0" data-testid="pending-item">
+      <div className="-mt-0.5">
+        <Checkbox
+          checked={selected}
+          onChange={onSelect}
+          label={`Select ${s.parsed.company ?? 'Unknown company'} · ${s.parsed.role ?? 'Unknown role'}`}
+        />
       </div>
-      <p className="mt-1 text-sm text-muted">{s.parsed.summary}</p>
-      <p className="mt-0.5 text-xs text-subtle">
-        “{s.email.subject}” · {s.email.from || 'unknown sender'} · {timeAgo(s.createdAt)}
-      </p>
-      <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-        <button type="button" className={btnPrimary} disabled={busy} onClick={() => void act(() => addPendingAsJob(s.id))}>
-          <Plus className="h-4 w-4" aria-hidden /> Add as new job
-        </button>
-        <div className="flex gap-2">
-          <label htmlFor={`${uid}-link`} className="sr-only">
-            Link to an existing job
-          </label>
-          <select id={`${uid}-link`} className={`${inputCls} h-9 py-0 sm:w-64`} value={target} onChange={(e) => setTarget(e.target.value)}>
-            <option value="">Link to existing job…</option>
-            {options.map((j) => (
-              <option key={j.id} value={j.id}>
-                {j.company} · {j.role}
-              </option>
-            ))}
-          </select>
-          <button type="button" className={btnSecondary} disabled={!target || busy} onClick={() => void act(() => linkPendingToJob(s.id, target))}>
-            <Link2 className="h-4 w-4" aria-hidden /> Link
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-sm font-medium text-fg">
+            {s.parsed.company ?? 'Unknown company'} · {s.parsed.role ?? 'Unknown role'}
+          </p>
+          {s.parsed.event && <StatusBadge status={s.parsed.event} />}
+          <ParserBadge parser={s.parser} />
+        </div>
+        <p className="mt-1 text-sm text-muted">{s.parsed.summary}</p>
+        <p className="mt-0.5 text-xs text-subtle">
+          “{s.email.subject}” · {s.email.from || 'unknown sender'} · {timeAgo(s.createdAt)}
+        </p>
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <button type="button" className={btnPrimary} disabled={busy} onClick={() => void act(() => addPendingAsJob(s.id))}>
+            <Plus className="h-4 w-4" aria-hidden /> Add as new job
+          </button>
+          <div className="flex gap-2">
+            <label htmlFor={`${uid}-link`} className="sr-only">
+              Link to an existing job
+            </label>
+            <select id={`${uid}-link`} className={`${inputCls} h-9 py-0 sm:w-64`} value={target} onChange={(e) => setTarget(e.target.value)}>
+              <option value="">Link to existing job…</option>
+              {options.map((j) => (
+                <option key={j.id} value={j.id}>
+                  {j.company} · {j.role}
+                </option>
+              ))}
+            </select>
+            <button type="button" className={btnSecondary} disabled={!target || busy} onClick={() => void act(() => linkPendingToJob(s.id, target))}>
+              <Link2 className="h-4 w-4" aria-hidden /> Link
+            </button>
+          </div>
+          <button type="button" className={btnGhost} disabled={busy} onClick={() => void act(() => dismissPending(s.id))}>
+            <X className="h-4 w-4" aria-hidden /> Dismiss
           </button>
         </div>
-        <button type="button" className={btnGhost} disabled={busy} onClick={() => void act(() => dismissPending(s.id))}>
-          <X className="h-4 w-4" aria-hidden /> Dismiss
-        </button>
       </div>
     </li>
   );
 }
 
 function PendingReview() {
-  const { pending } = useJobs();
+  const { pending, addPendingAsJobs, dismissPendingMany } = useJobs();
   const sorted = [...pending].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const [busy, setBusy] = useState(false);
+  // Derived, so items removed elsewhere (single-item buttons, another tab) drop out of the selection.
+  const selected = sorted.filter((p) => picked.has(p.id)).map((p) => p.id);
+  const allSelected = sorted.length > 0 && selected.length === sorted.length;
+
+  const toggle = (id: string, on: boolean) =>
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+
+  const batch = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    await fn();
+    setPicked(new Set());
+    setBusy(false);
+  };
+  const addTargets = selected.length ? selected : sorted.map((p) => p.id);
   return (
     <Panel aria-labelledby="pending-h" id="pending" className="scroll-mt-20 p-4 sm:p-5">
       <h2 id="pending-h" className="flex items-center gap-2 font-display text-lg font-semibold">
@@ -414,11 +478,41 @@ function PendingReview() {
       {sorted.length === 0 ? (
         <p className="mt-4 text-sm text-muted">No emails waiting for review.</p>
       ) : (
-        <ul className="mt-4 divide-y divide-line">
-          {sorted.map((s) => (
-            <PendingItem key={s.id} s={s} />
-          ))}
-        </ul>
+        <>
+          <div
+            role="toolbar"
+            aria-label="Pending review batch actions"
+            className="mt-4 flex flex-col gap-3 rounded-md border border-line bg-surface-2 p-3 sm:flex-row sm:items-center sm:justify-between"
+            data-testid="pending-batch-bar"
+          >
+            <div className="flex items-center gap-3">
+              <Checkbox
+                checked={allSelected}
+                indeterminate={selected.length > 0 && !allSelected}
+                onChange={(on) => setPicked(on ? new Set(sorted.map((p) => p.id)) : new Set())}
+              >
+                Select all
+              </Checkbox>
+              <span className="text-xs text-muted" aria-live="polite">
+                {selected.length ? `${selected.length} of ${sorted.length} selected` : `${sorted.length} email${sorted.length === 1 ? '' : 's'}`}
+              </span>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button type="button" className={btnPrimary} disabled={busy} onClick={() => void batch(() => addPendingAsJobs(addTargets))}>
+                <Plus className="h-4 w-4" aria-hidden />
+                {selected.length ? `Add selected as new jobs (${selected.length})` : 'Add all as new jobs'}
+              </button>
+              <button type="button" className={btnSecondary} disabled={busy || !selected.length} onClick={() => void batch(() => dismissPendingMany(selected))}>
+                <X className="h-4 w-4" aria-hidden /> Dismiss selected
+              </button>
+            </div>
+          </div>
+          <ul className="mt-4 divide-y divide-line">
+            {sorted.map((s) => (
+              <PendingItem key={s.id} s={s} selected={picked.has(s.id)} onSelect={(on) => toggle(s.id, on)} />
+            ))}
+          </ul>
+        </>
       )}
     </Panel>
   );
@@ -468,7 +562,10 @@ export default function SyncCenter() {
           {mode === 'local' && <SimulateSync />}
           <PasteEmail geminiActive={geminiActive} />
           <PendingReview />
-          {mode === 'firestore' ? <GmailSyncCard /> : <GmailSyncDemoCard />}
+          <div className="grid gap-6 lg:grid-cols-2">
+            {mode === 'firestore' ? <SheetsSyncCard /> : <SheetsSyncDemoCard />}
+            {mode === 'firestore' ? <GmailSyncCard /> : <GmailSyncDemoCard />}
+          </div>
         </>
       )}
     </div>

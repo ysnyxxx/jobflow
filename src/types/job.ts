@@ -23,7 +23,8 @@ export interface JobApplication extends AutoTrackFields {
   role: string;
   reqId?: string;
   location: string;
-  score: number; // 1.0 to 5.0 match score
+  /** 1.0 to 5.0 match score; null = not scored yet (e.g. a job created from an email). */
+  score: number | null;
   status: JobStatus;
   url?: string;
   notes?: string;
@@ -49,7 +50,7 @@ export function isEmailEvent(value: unknown): value is EmailEvent {
   return typeof value === 'string' && (EMAIL_EVENTS as readonly string[]).includes(value);
 }
 
-export type ActivitySource = 'manual' | 'email_ai' | 'csv';
+export type ActivitySource = 'manual' | 'email_ai' | 'csv' | 'sheet';
 
 export interface ActivityLogEntry {
   id: string;
@@ -72,6 +73,8 @@ export interface AutoTrackFields {
   actionDeadline?: string; // YYYY-MM-DD
   lastAutoUpdatedAt?: string; // ISO timestamp
   activityLog?: ActivityLogEntry[];
+  /** The Notes cell from Google Sheets at the last sync, so notes added in JobFlow can be told apart and kept. */
+  sheetNotes?: string;
 }
 
 export interface EmailInput {

@@ -39,8 +39,14 @@ export const STATUS_STYLES: Record<JobStatus, { badge: string; dot: string }> = 
 /** Statuses that count as an active pipeline (applied and still in play). */
 export const ACTIVE_STATUSES: readonly JobStatus[] = ['Applied', 'Assessment', 'Interview', 'Offer'];
 
+/** Highest score first; unscored jobs go last. */
+export function compareScore(a: { score: number | null }, b: { score: number | null }): number {
+  return (b.score ?? -1) - (a.score ?? -1);
+}
+
 /** Score badges stay monochrome: emphasis by weight and fill, not by hue. */
-export function scoreTone(score: number): string {
+export function scoreTone(score: number | null): string {
+  if (score === null) return 'text-muted border border-dashed border-line';
   if (score >= 4.5) return 'bg-ink text-ink-fg';
   if (score >= 3.5) return 'bg-surface-2 text-fg ring-1 ring-inset ring-line';
   return 'text-muted ring-1 ring-inset ring-line';
