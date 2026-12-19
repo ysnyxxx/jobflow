@@ -1,6 +1,6 @@
 # JobFlow — Personal Job Application Tracker
 
-**Live demo:** _https://your-jobflow.vercel.app_ (placeholder)
+**Live demo:** https://jobflow-six-delta.vercel.app
 
 JobFlow is a full-stack web app for tracking job applications from "to apply" to offer. It has a Kanban board, match scores, a dashboard with charts, and CSV import/export. It runs immediately in **demo mode** (browser `localStorage` with realistic sample data). Once Firebase keys are added it switches to **cloud mode**: Google sign-in and per-user data in Firestore.
 
