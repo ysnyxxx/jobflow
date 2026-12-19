@@ -3,6 +3,10 @@ rules_version = '2';
 // Each signed-in user can read and write only their own data:
 //   users/{uid}/jobs/{jobId}      tracked applications
 //   users/{uid}/pending/{itemId}  Auto-Track emails waiting for review
+// Server-only data, used through the Firebase Admin SDK (which bypasses these rules):
+//   users/{uid}/private/*         Gmail refresh token and OAuth state
+//   users/{uid}/processedEmails/* Gmail message ids already synced
+//   gmailConnections/{uid}        list of users the daily cron syncs
 service cloud.firestore {
   match /databases/{database}/documents {
     match /users/{userId}/jobs/{jobId} {
@@ -22,6 +26,16 @@ service cloud.firestore {
         && request.resource.data.emailId is string
         && request.resource.data.parsed is map
         && request.resource.data.email is map;
+    }
+    // Never readable or writable from a browser, even by the owner.
+    match /users/{userId}/private/{docId} {
+      allow read, write: if false;
+    }
+    match /users/{userId}/processedEmails/{messageId} {
+      allow read, write: if false;
+    }
+    match /gmailConnections/{userId} {
+      allow read, write: if false;
     }
     match /{document=**} {
       allow read, write: if false;

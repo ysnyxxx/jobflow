@@ -40,7 +40,8 @@ src/
 ├── app/                    # routes: / (dashboard), /board, /jobs/[id], /sync
 │   └── api/
 │       ├── parse-email/    # POST: email → structured update (Gemini or rules)
-│       └── sync-emails/    # GET: daily Gmail sync for Vercel Cron (Phase 2 scaffold)
+│       ├── sync-emails/    # GET: daily Vercel Cron · POST: "Sync now" (Gmail → Firestore)
+│       └── gmail/          # connect, callback, disconnect, status (Gmail OAuth)
 ├── components/             # Navbar, StatCards, StatusChart, JobCard, JobModal, CsvToolbar,
 │   │                       # DailyDigest, SyncCenter, ActivityTimeline, ...
 │   └── Providers.tsx       # auth + data context used by every page
@@ -52,7 +53,7 @@ src/
 │   ├── autoTrackService.ts # match emails to jobs, apply status changes, build the activity log
 │   ├── mockData.ts         # 12 sample grad / SWE / QA / Unity roles
 │   ├── mockEmails.ts       # demo inbox for "Simulate email sync"
-│   └── server/             # Gemini client, Firebase ID token check, Gmail helper
+│   └── server/             # Gemini, Firebase Admin, ID token check, Gmail OAuth + sync
 └── types/job.ts            # JobStatus, JobApplication, ActivityLogEntry, ParsedEmail
 tests/                      # Playwright E2E + unit tests
 firestore.rules             # per-user security rules
@@ -101,8 +102,10 @@ npm run dev          # http://localhost:3000 (runs in demo mode with no setup)
 | `GEMINI_API_KEY` | Optional, **server-only**. Enables the Gemini parser for signed-in users |
 | `GEMINI_MODEL` | Optional. Defaults to `gemini-2.5-flash` |
 | `GEMINI_ALLOWED_EMAILS` | Optional, recommended on a public site. Comma-separated accounts allowed to use Gemini |
-| `CRON_SECRET` | Phase 2. Protects `/api/sync-emails`; Vercel Cron sends it automatically |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GMAIL_REFRESH_TOKEN` | Phase 2. Gmail read-only access |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Phase 2. Google OAuth client for Gmail read-only access |
+| `GOOGLE_REDIRECT_URI` | Phase 2. `<site>/api/gmail/callback`, registered on the OAuth client |
+| `FIREBASE_PROJECT_ID` / `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY` | Phase 2. Firebase service account for the Admin SDK |
+| `CRON_SECRET` | Phase 2. Protects the daily cron call to `/api/sync-emails`; Vercel sends it automatically |
 
 Firebase web config values are public identifiers, not secrets; access is protected by the Firestore rules. The Gemini, cron and Google OAuth values **are** secrets: never prefix them with `NEXT_PUBLIC_`.
 
@@ -111,7 +114,7 @@ Firebase web config values are public identifiers, not secrets; access is protec
 Auto-Track turns recruiting emails into status updates, so the board stays current without manual edits.
 
 ```
-Gmail (read-only) ──► Vercel Cron, 9:00 AM MYT ──► /api/sync-emails ─┐      Phase 2 (scaffold)
+Gmail (read-only) ──► Vercel Cron 9:00 AM MYT / "Sync now" ──► /api/sync-emails ─┐  Phase 2
 Pasted email / Simulate email sync (Sync Center) ──► /api/parse-email ┤      Phase 1 (live)
                                                                       ▼
                                        Gemini 2.5 Flash, JSON schema output
@@ -141,9 +144,37 @@ Pasted email / Simulate email sync (Sync Center) ──► /api/parse-email ┤ 
 
 > Privacy: with Gemini enabled, pasted email text is sent to Google for parsing. On the free tier Google may use prompts to improve its products; see the Gemini API terms.
 
-**Phase 2: daily Gmail sync (scaffold)**
+**Phase 2: daily Gmail sync**
 
-`vercel.json` schedules `GET /api/sync-emails` every day at 01:00 UTC (9:00 AM MYT). The route checks `CRON_SECRET`, fetches the last day of likely recruiting emails from Gmail, and runs them through the parser and `autoTrackService`. Until the Gmail variables are set it returns a JSON message listing what is missing. Still to do: an OAuth flow to get `GMAIL_REFRESH_TOKEN` (keep the Google Cloud consent screen in *Testing* mode with yourself as a test user, so no Google verification is needed), and writing the results to Firestore with the Firebase Admin SDK. Until then the route is a dry run.
+Connect Gmail once in the Sync Center. Every morning `vercel.json` runs `GET /api/sync-emails` (01:00 UTC = 9:00 AM MYT; on the Vercel Hobby plan the run can happen any time within that hour). For each connected user it:
+
+1. refreshes the Gmail access token from the stored refresh token,
+2. fetches up to 20 likely recruiting emails from the last 3 days (`newer_than:3d`, promotions and social excluded),
+3. skips message ids already in `users/{uid}/processedEmails`, so no email is applied twice,
+4. parses the rest (Gemini, or rules), runs `autoTrackService` against `users/{uid}/jobs`, updates matched jobs and their activity log, and puts unmatched job emails in `users/{uid}/pending` (the same *Pending review* queue as Phase 1),
+5. records each message id as processed and stores the run's result for the Sync Center.
+
+*Sync now* in the Sync Center runs the same thing for the signed-in user (`POST`, Firebase ID token).
+
+Security:
+
+- Only accounts in `GEMINI_ALLOWED_EMAILS` can connect Gmail (an empty list disables Gmail sync), and the Gmail address itself must also be on the list.
+- The refresh token lives in `users/{uid}/private/gmail`. `firestore.rules` blocks all browser access to `private`, `processedEmails` and `gmailConnections`; only the server reads them, through the Firebase Admin SDK.
+- The OAuth `state` carries a one-time nonce stored server-side for 10 minutes. *Disconnect* revokes the grant at Google and deletes the token.
+- The scope is `gmail.readonly`: JobFlow can never send, change or delete mail.
+
+Setup:
+
+1. **Google Cloud** ([console.cloud.google.com](https://console.cloud.google.com), select the same project as Firebase):
+   1. *APIs & Services → Library*: enable the **Gmail API**.
+   2. *Google Auth Platform* (OAuth consent screen): user type **External**, add the scope `.../auth/gmail.readonly`, and add your Gmail address under **Test users**.
+   3. *Credentials → Create credentials → OAuth client ID → Web application*. Under **Authorized redirect URIs** add `http://localhost:3000/api/gmail/callback` and `https://<your-app>.vercel.app/api/gmail/callback`. Copy the client ID and secret.
+2. **Firebase service account**: Firebase console → *Project settings → Service accounts → Generate new private key*. From the downloaded JSON, copy `project_id`, `client_email` and `private_key`. Delete the file afterwards; never commit it.
+3. **Environment variables** (`.env.local` and Vercel): `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` (the local or Vercel callback URL from step 1.3), `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `CRON_SECRET` and `GEMINI_ALLOWED_EMAILS`. Redeploy after adding them.
+4. Republish [`firestore.rules`](firestore.rules).
+5. Open `/sync`, signed in, and click **Connect Gmail**.
+
+> While the OAuth consent screen is in **Testing** mode, Google expires refresh tokens after 7 days, so the Sync Center will ask you to reconnect about once a week. Moving the app to **In production** without verification avoids that for personal use, at the cost of an "unverified app" warning when you connect.
 
 ## Scripts
 
@@ -172,7 +203,7 @@ Each E2E test runs in a fresh browser context, starting from the seeded sample d
 5. **Activity log & Pending review**: the updated job's timeline shows the email and the status change; the unmatched email survives a reload and becomes a new job in one click.
 6. **Paste an email**: the preview shows the parsed fields, the matched job and the status change before anything is saved; applying it updates the job.
 
-Unit tests in `tests/unit` cover the rule-based parser (events, company, role, Req ID, deadline formats), forward-only status rules, matching order and duplicate detection.
+Unit tests in `tests/unit` cover the rule-based parser (events, company, role, Req ID, deadline formats), forward-only status rules, matching order, duplicate detection, Gmail sync planning (processed message ids are skipped) and HTML email text extraction. API tests in `tests/api` check that the cron, sync and Gmail routes refuse unauthenticated calls.
 
 The test server is a production build with `NEXT_PUBLIC_DATA_MODE=local`, so no Firebase project is needed. Note that this overwrites `.next`, so run `npm run build` again before deploying from the same folder.
 

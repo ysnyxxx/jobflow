@@ -13,7 +13,10 @@
     "screenshots": "node scripts/screenshots.mjs"
   },
   "dependencies": {
+    "@googleapis/gmail": "^22.2.0",
     "firebase": "^13.5.1",
+    "firebase-admin": "^14.7.0",
+    "google-auth-library": "^11.4.1",
     "jose": "^6.3.1",
     "lucide-react": "^1.94.0",
     "next": "16.5.3",

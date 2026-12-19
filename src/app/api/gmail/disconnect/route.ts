@@ -1,0 +1,22 @@
+import { requireGmailUser } from '@/lib/server/auth';
+import { getAdminDb } from '@/lib/server/firebaseAdmin';
+import { revokeRefreshToken } from '@/lib/server/gmail';
+import { missingGmailSetup, notConfiguredResponse } from '@/lib/server/gmailSetup';
+import { paths, readConnection } from '@/lib/server/gmailSync';
+
+/** Revokes the Gmail grant at Google and deletes the stored token. Processed-email ids are kept. */
+export async function POST(request: Request) {
+  const missing = missingGmailSetup();
+  if (missing.length) return notConfiguredResponse(missing);
+  const auth = await requireGmailUser(request);
+  if (!auth.ok) return auth.response;
+
+  const db = getAdminDb()!;
+  const conn = await readConnection(db, auth.user.uid);
+  if (conn) await revokeRefreshToken(conn.refreshToken);
+  const batch = db.batch();
+  batch.delete(db.doc(paths.gmail(auth.user.uid)));
+  batch.delete(db.collection(paths.connections).doc(auth.user.uid));
+  await batch.commit();
+  return Response.json({ ok: true });
+}

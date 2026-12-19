@@ -25,6 +25,8 @@ async function waitForBoard(page: Page) {
 test.describe('Auto-Track', () => {
   test('simulated email sync moves jobs and fills the Daily Digest', async ({ page }, testInfo) => {
     await simulateSync(page);
+    // Gmail Auto-Sync is clearly unavailable in demo mode.
+    await expect(page.getByTestId('gmail-card')).toContainText('Not available in demo mode');
 
     // The theme matches the project's color scheme (System preference).
     const dark = testInfo.project.use.colorScheme === 'dark';

@@ -60,6 +60,8 @@ interface JobsContextValue {
   signOut: () => Promise<void>;
   enterDemo: () => void;
   reload: () => Promise<void>;
+  /** Re-reads jobs and pending items without showing loading skeletons (after a server-side sync). */
+  refresh: () => Promise<void>;
   addJob: (input: JobInput) => Promise<JobApplication | null>;
   updateJob: (id: string, input: JobInput) => Promise<boolean>;
   setStatus: (id: string, status: JobStatus) => Promise<boolean>;
@@ -172,6 +174,10 @@ function JobsProvider({ children }: { children: ReactNode }) {
     if (!repo) return;
     setState('loading');
     await load(repo);
+  }, [repo, load]);
+
+  const refresh = useCallback(async () => {
+    if (repo) await load(repo);
   }, [repo, load]);
 
   const signIn = useCallback(async () => {
@@ -452,6 +458,7 @@ function JobsProvider({ children }: { children: ReactNode }) {
       signOut,
       enterDemo,
       reload,
+      refresh,
       addJob,
       updateJob,
       setStatus,
@@ -476,6 +483,7 @@ function JobsProvider({ children }: { children: ReactNode }) {
       signOut,
       enterDemo,
       reload,
+      refresh,
       addJob,
       updateJob,
       setStatus,

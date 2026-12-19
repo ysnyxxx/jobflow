@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useId, useMemo, useState } from 'react';
-import { ArrowRight, Bot, CalendarClock, Cpu, Inbox, Link2, Mail, Play, Plus, ScanText, X } from 'lucide-react';
+import { ArrowRight, Bot, Cpu, Inbox, Link2, Mail, Play, Plus, ScanText, X } from 'lucide-react';
 import {
   emailIdFor,
   hasProcessed,
@@ -17,6 +17,7 @@ import { createMockEmails } from '@/lib/mockEmails';
 import { fetchParserStatus, parseEmail, type ParseEmailResponse, type ParserStatusResponse } from '@/lib/parseEmailClient';
 import { deadlineInfo, timeAgo } from '@/lib/status';
 import type { EmailInput, ParserKind, PendingSuggestion } from '@/types/job';
+import GmailSyncCard, { GmailSyncDemoCard } from './GmailSyncCard';
 import { useJobs } from './Providers';
 import { useToast } from './Toast';
 import { PageHeader, Panel, Skeleton, StatusBadge, btnGhost, btnPrimary, btnSecondary, inputCls } from './ui';
@@ -467,16 +468,7 @@ export default function SyncCenter() {
           {mode === 'local' && <SimulateSync />}
           <PasteEmail geminiActive={geminiActive} />
           <PendingReview />
-          <Panel aria-labelledby="daily-h" className="p-4 sm:p-5">
-            <h2 id="daily-h" className="flex items-center gap-2 font-display text-lg font-semibold">
-              <CalendarClock className="h-5 w-5 text-muted" aria-hidden /> Daily Gmail sync
-              <span className="rounded border border-line px-1.5 py-0.5 text-xs font-medium text-muted">Phase 2</span>
-            </h2>
-            <p className="mt-1 max-w-2xl text-sm text-muted">
-              Next step: connect Gmail with read-only access and let a Vercel Cron job run Auto-Track every morning at 9:00 AM (MYT). The API route and
-              schedule are scaffolded; setup steps are in the README.
-            </p>
-          </Panel>
+          {mode === 'firestore' ? <GmailSyncCard /> : <GmailSyncDemoCard />}
         </>
       )}
     </div>

@@ -3,6 +3,8 @@ import { emailIdFor, matchJob, runAutoTrack, shouldChangeStatus } from '../../sr
 import { findDeadline, parseEmailWithRules } from '../../src/lib/emailParser';
 import { createMockEmails } from '../../src/lib/mockEmails';
 import { createSampleJobs } from '../../src/lib/mockData';
+import { extractBody, type GmailEmail } from '../../src/lib/server/gmail';
+import { planInboxSync, type Parse } from '../../src/lib/server/gmailSync';
 
 /*
  * Unit tests for the Auto-Track parser and matcher. They import the library code directly and
@@ -122,3 +124,35 @@ test.describe('matching and batch sync', () => {
 function blank() {
   return { isJobRelated: true, company: null, role: null, reqId: null, event: null, actionRequired: null, actionDeadline: null, summary: '' };
 }
+
+test.describe('Gmail sync planning', () => {
+  const jobs = createSampleJobs(NOW.getTime());
+  const rules: Parse = async (email) => ({ parsed: parseEmailWithRules(email, NOW), parser: 'rules' });
+  const inbox: GmailEmail[] = createMockEmails(NOW.getTime()).map((e, i) => ({
+    messageId: `msg${i}`,
+    subject: e.subject,
+    from: e.from,
+    body: e.body,
+    receivedAt: null,
+  }));
+
+  test('skips processed message ids and counts the rest', async () => {
+    const plan = await planInboxSync({ jobs, pending: [], emails: inbox, processedIds: new Set(['msg0']), parse: rules, now: NOW.toISOString() });
+    expect(plan.counts).toEqual({ checked: 5, updated: 3, pendingAdded: 1, skipped: 1 });
+    expect(plan.processed.map((p) => p.messageId)).toEqual(['msg1', 'msg2', 'msg3', 'msg4']);
+    expect(plan.processed.find((p) => p.messageId === 'msg1')).toMatchObject({ outcome: 'updated', jobId: 'sample-5' });
+    expect(plan.result.changedJobs.every((j) => j.activityLog?.at(-1)?.emailId?.startsWith('gmail-'))).toBe(true);
+  });
+
+  test('a second run with everything processed changes nothing', async () => {
+    const all = new Set(inbox.map((e) => e.messageId));
+    const plan = await planInboxSync({ jobs, pending: [], emails: inbox, processedIds: all, parse: rules });
+    expect(plan.counts).toEqual({ checked: 5, updated: 0, pendingAdded: 0, skipped: 5 });
+    expect(plan.processed).toEqual([]);
+  });
+
+  test('extracts plain text from HTML-only emails', () => {
+    const html = Buffer.from('<div><p>Hello&nbsp;there</p><style>p{}</style><p>Interview on <b>Monday</b></p></div>').toString('base64url');
+    expect(extractBody({ mimeType: 'multipart/alternative', parts: [{ mimeType: 'text/html', body: { data: html } }] })).toBe('Hello there\nInterview on Monday');
+  });
+});

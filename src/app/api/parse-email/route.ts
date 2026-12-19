@@ -1,5 +1,6 @@
 import { connection } from 'next/server';
 import { parseEmailWithRules } from '@/lib/emailParser';
+import { allowedEmails } from '@/lib/server/auth';
 import { userFromRequest } from '@/lib/server/firebaseToken';
 import { geminiModel, isGeminiConfigured, parseEmailWithGemini } from '@/lib/server/gemini';
 import type { ParseEmailResponse, ParserStatusResponse } from '@/lib/parseEmailClient';
@@ -11,14 +12,6 @@ const LIMITS = { subject: 500, from: 300, body: 20_000 };
 export async function GET() {
   await connection(); // read env per request, not at build time
   return Response.json({ geminiConfigured: isGeminiConfigured(), model: geminiModel() } satisfies ParserStatusResponse);
-}
-
-/** Emails allowed to use Gemini. Empty means any signed-in user. */
-function allowedEmails(): string[] {
-  return (process.env.GEMINI_ALLOWED_EMAILS ?? '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
 }
 
 export async function POST(request: Request) {

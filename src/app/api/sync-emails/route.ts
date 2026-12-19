@@ -1,61 +1,55 @@
-import { runAutoTrack } from '@/lib/autoTrackService';
-import { parseEmailWithRules } from '@/lib/emailParser';
-import { fetchRecentJobEmails, getGmailAccessToken, missingGmailEnv } from '@/lib/server/gmail';
-import { isGeminiConfigured, parseEmailWithGemini } from '@/lib/server/gemini';
-import type { ParsedEmail, ParserKind } from '@/types/job';
+import { requireGmailUser } from '@/lib/server/auth';
+import { getAdminDb } from '@/lib/server/firebaseAdmin';
+import { missingGmailSetup, notConfiguredResponse } from '@/lib/server/gmailSetup';
+import { paths, syncUserGmail, type SyncCounts, type UserSyncResult } from '@/lib/server/gmailSync';
 
 /*
- * Phase 2 scaffold: daily Auto-Track run, triggered by Vercel Cron (vercel.json).
- * Vercel sends "Authorization: Bearer $CRON_SECRET" with each cron request.
- *
- * Pipeline: Gmail (read-only) → parser (Gemini, else rules) → autoTrackService → Firestore.
- * The Firestore write is not implemented yet: it needs the Firebase Admin SDK and a service
- * account, so for now the route returns what it would change (a dry run).
+ * Auto-Track Gmail sync.
+ *   GET  — daily Vercel Cron (vercel.json). Vercel sends "Authorization: Bearer $CRON_SECRET".
+ *          Syncs every connected user.
+ *   POST — "Sync now" in the Sync Center, with the signed-in user's Firebase ID token.
+ *          Syncs that user only.
  */
+
+// Up to 20 emails, each possibly a Gemini call: allow more than the default function time.
+export const maxDuration = 60;
 
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET?.trim();
-  if (!secret) {
-    return Response.json({ ok: false, error: 'CRON_SECRET is not configured, so this endpoint is disabled.' }, { status: 503 });
-  }
-  if (request.headers.get('authorization') !== `Bearer ${secret}`) {
-    return Response.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
-  }
+  if (!secret) return Response.json({ ok: false, error: 'CRON_SECRET is not configured, so this endpoint is disabled.' }, { status: 503 });
+  if (request.headers.get('authorization') !== `Bearer ${secret}`) return Response.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
 
-  const missing = missingGmailEnv();
-  if (missing.length) {
-    return Response.json({
-      ok: false,
-      configured: false,
-      message: 'Gmail sync is not set up yet. Add these environment variables to enable it.',
-      missing,
-    });
+  const missing = missingGmailSetup();
+  if (missing.length) return notConfiguredResponse(missing);
+
+  const db = getAdminDb()!;
+  const users = await db.collection(paths.connections).get();
+  const results: Record<string, UserSyncResult> = {};
+  const total: SyncCounts = { checked: 0, updated: 0, pendingAdded: 0, skipped: 0 };
+  for (const doc of users.docs) {
+    try {
+      const r = await syncUserGmail(db, doc.id);
+      results[doc.id] = r;
+      if (r.ok) for (const k of Object.keys(total) as (keyof SyncCounts)[]) total[k] += r[k];
+    } catch (err) {
+      console.error(`Gmail sync failed for ${doc.id}:`, err);
+      results[doc.id] = { ok: false, error: 'Sync failed' };
+    }
   }
+  return Response.json({ ok: true, users: users.size, ...total, results });
+}
+
+export async function POST(request: Request) {
+  const missing = missingGmailSetup();
+  if (missing.length) return notConfiguredResponse(missing);
+  const auth = await requireGmailUser(request);
+  if (!auth.ok) return auth.response;
 
   try {
-    const emails = await fetchRecentJobEmails(await getGmailAccessToken());
-    const useGemini = isGeminiConfigured();
-    const items: { email: (typeof emails)[number]; parsed: ParsedEmail; parser: ParserKind }[] = [];
-    for (const email of emails) {
-      let parsed: ParsedEmail | null = null;
-      if (useGemini) parsed = await parseEmailWithGemini(email).catch(() => null);
-      items.push({ email, parsed: parsed ?? parseEmailWithRules(email), parser: parsed ? 'gemini' : 'rules' });
-    }
-
-    // TODO(phase 2): load the user's jobs and pending items from Firestore with the Admin SDK
-    // (users/{AUTOTRACK_USER_ID}/jobs and /pending), then write result.changedJobs and result.newPending back.
-    const result = runAutoTrack([], [], items);
-
-    return Response.json({
-      ok: true,
-      dryRun: true,
-      fetched: emails.length,
-      parser: useGemini ? 'gemini' : 'rules',
-      counts: result.counts,
-      emails: items.map(({ email, parsed }) => ({ subject: email.subject, event: parsed.event, company: parsed.company, role: parsed.role })),
-    });
+    const r = await syncUserGmail(getAdminDb()!, auth.user.uid);
+    return Response.json(r, { status: r.ok ? 200 : r.needsReconnect ? 409 : 400 });
   } catch (err) {
-    console.error('Email sync failed:', err);
-    return Response.json({ ok: false, error: err instanceof Error ? err.message : 'Email sync failed' }, { status: 500 });
+    console.error('Gmail sync failed:', err);
+    return Response.json({ ok: false, error: 'Gmail sync failed. Check the server logs.' }, { status: 500 });
   }
 }

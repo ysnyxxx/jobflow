@@ -1,0 +1,104 @@
+import {
+  isEmailEvent,
+  isJobStatus,
+  type ActivityLogEntry,
+  type JobApplication,
+  type ParsedEmail,
+  type PendingSuggestion,
+} from '@/types/job';
+import { newId } from './ids';
+
+/*
+ * Converts stored documents (Firestore, either SDK, or localStorage JSON) to typed records and
+ * back. No SDK imports, so both the browser and the server use it.
+ */
+
+/** Firestore rejects `undefined` values at any depth, so strip them before writing. */
+export function stripUndefined(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripUndefined);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([, v]) => v !== undefined)
+        .map(([k, v]) => [k, stripUndefined(v)]),
+    );
+  }
+  return value;
+}
+
+export function toFirestore(value: object): Record<string, unknown> {
+  return stripUndefined(value) as Record<string, unknown>;
+}
+
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
+
+function logFromUnknown(value: unknown): ActivityLogEntry[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const entries = value.flatMap((e): ActivityLogEntry[] => {
+    if (!e || typeof e !== 'object') return [];
+    const r = e as Record<string, unknown>;
+    const source = r.source === 'manual' || r.source === 'email_ai' || r.source === 'csv' ? r.source : null;
+    if (!source || typeof r.summary !== 'string' || typeof r.timestamp !== 'string') return [];
+    return [
+      {
+        id: str(r.id) ?? newId(),
+        source,
+        event: str(r.event) ?? 'Update',
+        summary: r.summary,
+        timestamp: r.timestamp,
+        emailSubject: str(r.emailSubject),
+        emailId: str(r.emailId),
+        fromStatus: isJobStatus(r.fromStatus) ? r.fromStatus : undefined,
+        toStatus: isJobStatus(r.toStatus) ? r.toStatus : undefined,
+      },
+    ];
+  });
+  return entries.length ? entries : undefined;
+}
+
+export function fromUnknown(id: string, data: Record<string, unknown>): JobApplication | null {
+  if (typeof data.company !== 'string' || typeof data.role !== 'string' || !isJobStatus(data.status)) return null;
+  return {
+    id,
+    company: data.company,
+    role: data.role,
+    location: typeof data.location === 'string' ? data.location : '',
+    score: typeof data.score === 'number' ? data.score : 3,
+    status: data.status,
+    reqId: typeof data.reqId === 'string' ? data.reqId : undefined,
+    url: typeof data.url === 'string' ? data.url : undefined,
+    notes: typeof data.notes === 'string' ? data.notes : undefined,
+    updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date(0).toISOString(),
+    lastEventSummary: str(data.lastEventSummary),
+    actionRequired: str(data.actionRequired),
+    actionDeadline: str(data.actionDeadline),
+    lastAutoUpdatedAt: str(data.lastAutoUpdatedAt),
+    activityLog: logFromUnknown(data.activityLog),
+  };
+}
+
+const nullableStr = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+
+export function pendingFromUnknown(id: string, data: Record<string, unknown>): PendingSuggestion | null {
+  const email = data.email as Record<string, unknown> | undefined;
+  const parsed = data.parsed as Record<string, unknown> | undefined;
+  if (!email || !parsed || typeof data.emailId !== 'string') return null;
+  const p: ParsedEmail = {
+    isJobRelated: parsed.isJobRelated !== false,
+    company: nullableStr(parsed.company),
+    role: nullableStr(parsed.role),
+    reqId: nullableStr(parsed.reqId),
+    event: isEmailEvent(parsed.event) ? parsed.event : null,
+    actionRequired: nullableStr(parsed.actionRequired),
+    actionDeadline: nullableStr(parsed.actionDeadline),
+    summary: typeof parsed.summary === 'string' ? parsed.summary : '',
+  };
+  return {
+    id,
+    emailId: data.emailId,
+    email: { subject: String(email.subject ?? ''), from: String(email.from ?? '') },
+    parsed: p,
+    parser: data.parser === 'gemini' ? 'gemini' : 'rules',
+    createdAt: typeof data.createdAt === 'string' ? data.createdAt : new Date(0).toISOString(),
+  };
+}
