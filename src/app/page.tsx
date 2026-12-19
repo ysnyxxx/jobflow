@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { ArrowRight, Plus } from 'lucide-react';
 import CsvToolbar from '@/components/CsvToolbar';
+import DailyDigest from '@/components/DailyDigest';
 import JobModal from '@/components/JobModal';
 import LoadError from '@/components/LoadError';
 import NoJobs from '@/components/NoJobs';
@@ -57,6 +58,7 @@ export default function DashboardPage() {
       ) : (
         <>
           <StatCards jobs={jobs} />
+          <DailyDigest jobs={jobs} />
           <div className="grid gap-6 lg:grid-cols-5">
             <section aria-labelledby="chart-h" className="rounded-lg border border-line bg-surface p-4 sm:p-5 lg:col-span-2">
               <h2 id="chart-h" className="font-display text-lg font-semibold">

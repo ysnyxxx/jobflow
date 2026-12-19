@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Sparkles } from 'lucide-react';
 import { STATUS_STYLES, scoreTone } from '@/lib/status';
 import type { JobStatus } from '@/types/job';
 
@@ -25,6 +26,16 @@ export function ScoreBadge({ score }: { score: number }) {
       title="Match score (1–5)"
     >
       {score.toFixed(1)}
+    </span>
+  );
+}
+
+/** Marks something Auto-Track changed. Accent on accent-soft: 5.1:1 light, 6.4:1 dark. */
+export function AutoTrackBadge({ label = 'Auto-Track' }: { label?: string }) {
+  return (
+    <span className="inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium text-accent bg-accent-soft">
+      <Sparkles className="h-3 w-3" aria-hidden />
+      {label}
     </span>
   );
 }

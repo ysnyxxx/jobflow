@@ -4,9 +4,19 @@ import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut as fbS
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getFirebase, isFirebaseConfigured } from '@/lib/firebase';
 import { buildJob, createFirestoreRepository, createLocalRepository, type JobRepository } from '@/lib/jobService';
+import {
+  appendLog,
+  applyParsedEmail,
+  autoFieldsFromSuggestion,
+  jobInputFromSuggestion,
+  pickAutoFields,
+  runAutoTrack,
+  type AutoTrackResult,
+  type ParsedEmailItem,
+} from '@/lib/autoTrackService';
 import { mergeImportedJobs, type MergeResult } from '@/lib/csv';
 import { createSampleJobs } from '@/lib/mockData';
-import type { JobApplication, JobInput, JobStatus } from '@/types/job';
+import type { JobApplication, JobInput, JobStatus, PendingSuggestion } from '@/types/job';
 import { ToastProvider, useToast } from './Toast';
 
 const DEMO_FLAG_KEY = 'jobflow:demo-mode';
@@ -56,6 +66,15 @@ interface JobsContextValue {
   deleteJob: (id: string) => Promise<boolean>;
   importJobs: (rows: JobInput[]) => Promise<MergeResult | null>;
   loadSampleData: () => Promise<void>;
+  /** Auto-Track */
+  pending: PendingSuggestion[];
+  /** Firebase ID token for API calls; null in demo mode. */
+  getIdToken: () => Promise<string | null>;
+  applyAutoTrack: (items: ParsedEmailItem[]) => Promise<AutoTrackResult | null>;
+  addPendingAsJob: (pendingId: string) => Promise<JobApplication | null>;
+  linkPendingToJob: (pendingId: string, jobId: string) => Promise<boolean>;
+  dismissPending: (pendingId: string) => Promise<boolean>;
+  clearAction: (jobId: string) => Promise<boolean>;
 }
 
 const JobsContext = createContext<JobsContextValue | null>(null);
@@ -67,6 +86,11 @@ function JobsProvider({ children }: { children: ReactNode }) {
   // Without Firebase the local repository is known up front; with Firebase we wait for the auth state.
   const [repo, setRepo] = useState<JobRepository | null>(() => (isFirebaseConfigured ? null : createLocalRepository()));
   const [jobs, setJobs] = useState<JobApplication[]>([]);
+  const [pending, setPending] = useState<PendingSuggestion[]>([]);
+  const pendingRef = useRef(pending);
+  useEffect(() => {
+    pendingRef.current = pending;
+  }, [pending]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const jobsRef = useRef(jobs);
   useEffect(() => {
@@ -90,31 +114,45 @@ function JobsProvider({ children }: { children: ReactNode }) {
         } else {
           setRepo(null);
           setJobs([]);
+          setPending([]);
           setState('signed-out');
         }
       }
     });
   }, []);
 
+  /** Pending suggestions are optional: if they cannot load (e.g. old Firestore rules), the app still works. */
+  const listPending = useCallback(async (r: JobRepository) => {
+    try {
+      return await r.listPending();
+    } catch (err) {
+      console.warn('Could not load pending Auto-Track suggestions:', err);
+      return [];
+    }
+  }, []);
+
   const load = useCallback(async (r: JobRepository) => {
     try {
-      setJobs(await r.list());
+      const [list, queued] = await Promise.all([r.list(), listPending(r)]);
+      setJobs(list);
+      setPending(queued);
       setLoadError(null);
     } catch (err) {
       console.error(err);
       setLoadError(err instanceof Error ? err.message : 'Could not load applications.');
     }
     setState('ready');
-  }, []);
+  }, [listPending]);
 
   // Load whenever the active repository changes.
   useEffect(() => {
     if (!repo) return;
     let cancelled = false;
-    repo.list().then(
-      (list) => {
+    Promise.all([repo.list(), listPending(repo)]).then(
+      ([list, queued]) => {
         if (cancelled) return;
         setJobs(list);
+        setPending(queued);
         setLoadError(null);
         setState('ready');
       },
@@ -128,7 +166,7 @@ function JobsProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [repo]);
+  }, [repo, listPending]);
 
   const reload = useCallback(async () => {
     if (!repo) return;
@@ -166,9 +204,20 @@ function JobsProvider({ children }: { children: ReactNode }) {
     } else if (fb) {
       setRepo(null);
       setJobs([]);
+      setPending([]);
       setState('signed-out');
     }
   }, []);
+
+  const getIdToken = useCallback(async () => {
+    const u = getFirebase()?.auth.currentUser;
+    if (!u || repo?.kind !== 'firestore') return null;
+    try {
+      return await u.getIdToken();
+    } catch {
+      return null;
+    }
+  }, [repo]);
 
   const guard = useCallback(
     async (action: () => Promise<void>, failMsg: string): Promise<boolean> => {
@@ -187,7 +236,11 @@ function JobsProvider({ children }: { children: ReactNode }) {
 
   const addJob = useCallback(
     async (input: JobInput) => {
-      const job = buildJob(input);
+      const built = buildJob(input);
+      const job: JobApplication = {
+        ...built,
+        activityLog: appendLog({}, { source: 'manual', event: 'Created', summary: `Added as ${built.status}`, timestamp: built.updatedAt }),
+      };
       const ok = await guard(async () => {
         await repo!.save(job);
         setJobs((js) => [...js, job]);
@@ -200,7 +253,25 @@ function JobsProvider({ children }: { children: ReactNode }) {
 
   const updateJob = useCallback(
     async (id: string, input: JobInput) => {
-      const job = buildJob(input, id);
+      const current = jobsRef.current.find((j) => j.id === id);
+      const built = buildJob(input, id);
+      const statusChanged = current !== undefined && current.status !== built.status;
+      const job: JobApplication = {
+        ...pickAutoFields(current),
+        ...built,
+        ...(statusChanged
+          ? {
+              activityLog: appendLog(current, {
+                source: 'manual',
+                event: 'Status changed',
+                summary: `Status changed from ${current.status} to ${built.status}`,
+                timestamp: built.updatedAt,
+                fromStatus: current.status,
+                toStatus: built.status,
+              }),
+            }
+          : {}),
+      };
       const ok = await guard(async () => {
         await repo!.save(job);
         setJobs((js) => js.map((j) => (j.id === id ? job : j)));
@@ -215,7 +286,20 @@ function JobsProvider({ children }: { children: ReactNode }) {
     async (id: string, status: JobStatus) => {
       const current = jobsRef.current.find((j) => j.id === id);
       if (!current || current.status === status) return false;
-      const job: JobApplication = { ...current, status, updatedAt: new Date().toISOString() };
+      const now = new Date().toISOString();
+      const job: JobApplication = {
+        ...current,
+        status,
+        updatedAt: now,
+        activityLog: appendLog(current, {
+          source: 'manual',
+          event: 'Status changed',
+          summary: `Status changed from ${current.status} to ${status}`,
+          timestamp: now,
+          fromStatus: current.status,
+          toStatus: status,
+        }),
+      };
       const ok = await guard(async () => {
         await repo!.save(job);
         setJobs((js) => js.map((j) => (j.id === id ? job : j)));
@@ -264,6 +348,98 @@ function JobsProvider({ children }: { children: ReactNode }) {
     if (ok) notify(`Loaded ${samples.length} sample applications.`);
   }, [guard, notify, repo]);
 
+  const mergeJobs = useCallback((changed: JobApplication[]) => {
+    const byId = new Map(jobsRef.current.map((j) => [j.id, j]));
+    for (const j of changed) byId.set(j.id, j);
+    const next = [...byId.values()];
+    jobsRef.current = next;
+    setJobs(next);
+  }, []);
+
+  const applyAutoTrack = useCallback(
+    async (items: ParsedEmailItem[]) => {
+      const result = runAutoTrack(jobsRef.current, pendingRef.current, items);
+      const ok = await guard(async () => {
+        if (result.changedJobs.length) await repo!.saveMany(result.changedJobs);
+        if (result.newPending.length) await repo!.savePending(result.newPending);
+        mergeJobs(result.changedJobs);
+        if (result.newPending.length) setPending((ps) => [...ps, ...result.newPending]);
+      }, 'Auto-Track could not save the updates.');
+      return ok ? result : null;
+    },
+    [guard, mergeJobs, repo],
+  );
+
+  const addPendingAsJob = useCallback(
+    async (pendingId: string) => {
+      const s = pendingRef.current.find((p) => p.id === pendingId);
+      if (!s) return null;
+      const built = buildJob(jobInputFromSuggestion(s));
+      const job: JobApplication = { ...built, ...autoFieldsFromSuggestion(s, built.updatedAt) };
+      const ok = await guard(async () => {
+        await repo!.save(job);
+        await repo!.removePending(pendingId);
+        mergeJobs([job]);
+        setPending((ps) => ps.filter((p) => p.id !== pendingId));
+      }, 'Could not add the application.');
+      if (ok) notify(`Added ${job.role} at ${job.company}. Fill in the location and score when you can.`);
+      return ok ? job : null;
+    },
+    [guard, mergeJobs, notify, repo],
+  );
+
+  const linkPendingToJob = useCallback(
+    async (pendingId: string, jobId: string) => {
+      const s = pendingRef.current.find((p) => p.id === pendingId);
+      const target = jobsRef.current.find((j) => j.id === jobId);
+      if (!s || !target) return false;
+      const { job } = applyParsedEmail(target, s.parsed, { ...s.email, body: '', id: s.emailId });
+      const ok = await guard(async () => {
+        await repo!.save(job);
+        await repo!.removePending(pendingId);
+        mergeJobs([job]);
+        setPending((ps) => ps.filter((p) => p.id !== pendingId));
+      }, 'Could not link the email.');
+      if (ok) notify(`Linked to ${job.role} at ${job.company}.`);
+      return ok;
+    },
+    [guard, mergeJobs, notify, repo],
+  );
+
+  const dismissPending = useCallback(
+    async (pendingId: string) => {
+      const ok = await guard(async () => {
+        await repo!.removePending(pendingId);
+        setPending((ps) => ps.filter((p) => p.id !== pendingId));
+      }, 'Could not dismiss the suggestion.');
+      if (ok) notify('Suggestion dismissed.', 'info');
+      return ok;
+    },
+    [guard, notify, repo],
+  );
+
+  const clearAction = useCallback(
+    async (jobId: string) => {
+      const current = jobsRef.current.find((j) => j.id === jobId);
+      if (!current?.actionRequired) return false;
+      const now = new Date().toISOString();
+      const job: JobApplication = {
+        ...current,
+        actionRequired: undefined,
+        actionDeadline: undefined,
+        updatedAt: now,
+        activityLog: appendLog(current, { source: 'manual', event: 'Action done', summary: `Marked done: ${current.actionRequired}`, timestamp: now }),
+      };
+      const ok = await guard(async () => {
+        await repo!.save(job);
+        mergeJobs([job]);
+      }, 'Could not update the action.');
+      if (ok) notify('Action marked as done.');
+      return ok;
+    },
+    [guard, mergeJobs, notify, repo],
+  );
+
   const value = useMemo<JobsContextValue>(
     () => ({
       state,
@@ -282,8 +458,38 @@ function JobsProvider({ children }: { children: ReactNode }) {
       deleteJob,
       importJobs,
       loadSampleData,
+      pending,
+      getIdToken,
+      applyAutoTrack,
+      addPendingAsJob,
+      linkPendingToJob,
+      dismissPending,
+      clearAction,
     }),
-    [state, repo, user, jobs, loadError, signIn, signOut, enterDemo, reload, addJob, updateJob, setStatus, deleteJob, importJobs, loadSampleData],
+    [
+      state,
+      repo,
+      user,
+      jobs,
+      loadError,
+      signIn,
+      signOut,
+      enterDemo,
+      reload,
+      addJob,
+      updateJob,
+      setStatus,
+      deleteJob,
+      importJobs,
+      loadSampleData,
+      pending,
+      getIdToken,
+      applyAutoTrack,
+      addPendingAsJob,
+      linkPendingToJob,
+      dismissPending,
+      clearAction,
+    ],
   );
 
   return <JobsContext.Provider value={value}>{children}</JobsContext.Provider>;

@@ -21,8 +21,17 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   projects: [
-    { name: 'desktop-chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } } },
-    { name: 'mobile-chromium', use: { ...devices['Pixel 7'] } },
+    // Library tests (parser, matcher): no browser needed, run once.
+    { name: 'unit', testMatch: /unit\/.*\.spec\.ts/ },
+    // Every E2E flow runs on desktop and mobile, in light and dark (System theme follows colorScheme).
+    ...(['light', 'dark'] as const).flatMap((colorScheme) => [
+      {
+        name: `desktop-${colorScheme}`,
+        testIgnore: /unit\//,
+        use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 }, colorScheme },
+      },
+      { name: `mobile-${colorScheme}`, testIgnore: /unit\//, use: { ...devices['Pixel 7'], colorScheme } },
+    ]),
   ],
   webServer: process.env.E2E_BASE_URL
     ? undefined

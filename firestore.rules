@@ -1,6 +1,8 @@
 rules_version = '2';
 
-// Each signed-in user can read and write only their own applications: users/{uid}/jobs/{jobId}
+// Each signed-in user can read and write only their own data:
+//   users/{uid}/jobs/{jobId}      tracked applications
+//   users/{uid}/pending/{itemId}  Auto-Track emails waiting for review
 service cloud.firestore {
   match /databases/{database}/documents {
     match /users/{userId}/jobs/{jobId} {
@@ -12,6 +14,14 @@ service cloud.firestore {
         && request.resource.data.score is number
         && request.resource.data.score >= 1 && request.resource.data.score <= 5
         && request.resource.data.status in ['To Apply', 'Applied', 'Assessment', 'Interview', 'Offer', 'On Hold', 'Rejected'];
+    }
+    match /users/{userId}/pending/{itemId} {
+      allow read, delete: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.emailId is string
+        && request.resource.data.parsed is map
+        && request.resource.data.email is map;
     }
     match /{document=**} {
       allow read, write: if false;

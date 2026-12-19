@@ -17,6 +17,7 @@ See [DESIGN.md](DESIGN.md) for the design system: tokens, rationale, accessibili
 - **Kanban board (`/board`)**: seven status columns, a status dropdown on every card (works on touch and keyboard, no drag-only UX), search by company / role / Req ID, multi-select status filter chips (kept in the URL), and sorting by *Score High–Low* or *Recently Updated*.
 - **Add / edit / delete**: accessible modal form (native `<dialog>`: focus trap, Esc to close) with inline validation. The detail page (`/jobs/[id]`) edits every field, including long notes, and asks for confirmation before deleting.
 - **CSV import & export**: export to `jobflow-export.csv`. Import maps common headers (`Company`, `Role`/`Position`, `Location`, `Score`, `Current Status`/`Status`, `Req ID`, `Notes`, `URL`/`Link`) and **upserts**: rows match existing records by Req ID, or by Company + Role when there is no Req ID. Matches are updated and the rest are added. A summary toast reports added / updated / unchanged / skipped. Try [`public/sample-import.csv`](public/sample-import.csv).
+- **Auto-Track (`/sync`)**: reads recruiting emails, parses them with Gemini (or keyword rules), matches them to tracked jobs and moves cards automatically. Includes a **Daily Digest & Action Required** section on the dashboard, an activity timeline on each job, a *Pending review* queue for unmatched emails, and a one-click **Simulate email sync** demo. See [Auto-Track](#auto-track).
 - **UX & accessibility**: responsive from 375px to 1440px, loading skeletons, empty states, toast notifications (`aria-live`), labelled controls, a skip link, visible focus rings, and a screen-reader table behind the chart.
 
 ## Tech stack
@@ -28,24 +29,34 @@ See [DESIGN.md](DESIGN.md) for the design system: tokens, rationale, accessibili
 | Charts | Recharts |
 | CSV | PapaParse |
 | Data | Firebase Firestore + Firebase Auth (Google), with a `localStorage` fallback |
-| Testing | Playwright E2E (desktop Chrome + Pixel 7 emulation) |
+| AI | Google Gemini API (structured JSON output) with a deterministic rule-based fallback |
+| Testing | Playwright E2E (desktop Chrome + Pixel 7, light + dark) and Playwright-run unit tests |
 | Deploy | Vercel |
 
 ## Architecture
 
 ```
 src/
-├── app/                    # routes: / (dashboard), /board, /jobs/[id]
-├── components/             # Navbar, StatCards, StatusChart, JobCard, JobModal, CsvToolbar, ...
+├── app/                    # routes: / (dashboard), /board, /jobs/[id], /sync
+│   └── api/
+│       ├── parse-email/    # POST: email → structured update (Gemini or rules)
+│       └── sync-emails/    # GET: daily Gmail sync for Vercel Cron (Phase 2 scaffold)
+├── components/             # Navbar, StatCards, StatusChart, JobCard, JobModal, CsvToolbar,
+│   │                       # DailyDigest, SyncCenter, ActivityTimeline, ...
 │   └── Providers.tsx       # auth + data context used by every page
 ├── lib/
 │   ├── firebase.ts         # lazy, safe init (no-op when env vars are missing)
 │   ├── jobService.ts       # JobRepository interface + localStorage and Firestore implementations
 │   ├── csv.ts              # CSV parse/export + upsert merge logic
-│   └── mockData.ts         # 12 sample grad / SWE / QA / Unity roles
-└── types/job.ts            # JobStatus, JobApplication
-tests/jobflow.spec.ts       # Playwright E2E
+│   ├── emailParser.ts      # rule-based email parser (fallback, runs in browser and server)
+│   ├── autoTrackService.ts # match emails to jobs, apply status changes, build the activity log
+│   ├── mockData.ts         # 12 sample grad / SWE / QA / Unity roles
+│   ├── mockEmails.ts       # demo inbox for "Simulate email sync"
+│   └── server/             # Gemini client, Firebase ID token check, Gmail helper
+└── types/job.ts            # JobStatus, JobApplication, ActivityLogEntry, ParsedEmail
+tests/                      # Playwright E2E + unit tests
 firestore.rules             # per-user security rules
+vercel.json                 # daily cron for /api/sync-emails
 ```
 
 The UI talks only to the `JobRepository` interface (`list`, `save`, `saveMany`, `remove`). Which backend sits behind it is decided once, in `Providers.tsx`:
@@ -87,8 +98,52 @@ npm run dev          # http://localhost:3000 (runs in demo mode with no setup)
 | `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID` | Sender ID |
 | `NEXT_PUBLIC_FIREBASE_APP_ID` | App ID |
 | `NEXT_PUBLIC_DATA_MODE` | Optional. `local` forces demo mode even when Firebase keys are set |
+| `GEMINI_API_KEY` | Optional, **server-only**. Enables the Gemini parser for signed-in users |
+| `GEMINI_MODEL` | Optional. Defaults to `gemini-2.5-flash` |
+| `GEMINI_ALLOWED_EMAILS` | Optional, recommended on a public site. Comma-separated accounts allowed to use Gemini |
+| `CRON_SECRET` | Phase 2. Protects `/api/sync-emails`; Vercel Cron sends it automatically |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GMAIL_REFRESH_TOKEN` | Phase 2. Gmail read-only access |
 
-Firebase web config values are public identifiers, not secrets; access is protected by the Firestore rules.
+Firebase web config values are public identifiers, not secrets; access is protected by the Firestore rules. The Gemini, cron and Google OAuth values **are** secrets: never prefix them with `NEXT_PUBLIC_`.
+
+## Auto-Track
+
+Auto-Track turns recruiting emails into status updates, so the board stays current without manual edits.
+
+```
+Gmail (read-only) ──► Vercel Cron, 9:00 AM MYT ──► /api/sync-emails ─┐      Phase 2 (scaffold)
+Pasted email / Simulate email sync (Sync Center) ──► /api/parse-email ┤      Phase 1 (live)
+                                                                      ▼
+                                       Gemini 2.5 Flash, JSON schema output
+                                       (fallback: rule-based keyword parser)
+                                                                      ▼
+                                  autoTrackService: match by Req ID → company + role → company
+                                  apply forward-only status change, action + deadline, activity log
+                                                                      ▼
+                              Firestore users/{uid}/jobs  +  users/{uid}/pending (unmatched)
+                                                                      ▼
+                                   Dashboard: Daily Digest & Action Required
+```
+
+**How it decides**
+
+- **Parser**: `/api/parse-email` uses Gemini only when `GEMINI_API_KEY` is set *and* the request carries a valid Firebase ID token (verified server-side with `jose` against Google's public keys), optionally limited to `GEMINI_ALLOWED_EMAILS`. Everyone else, including demo visitors and the E2E tests, gets the rule-based parser, so the feature always works and nobody can spend your Gemini quota.
+- **Matching**: an exact Req ID first (also one quoted anywhere in the email), then company + the closest role title, then the company alone if you have exactly one active role there.
+- **Status changes** only move forward through *Applied → Assessment → Interview → Offer*; *Rejected* and *Offer* always apply. A late "application received" email never undoes an interview.
+- **Duplicates**: every email gets a stable id, so syncing the same email twice changes nothing.
+- **Unmatched** job emails wait in **Pending review** (`/sync`), where you can add them as a new job, link them to an existing one, or dismiss them.
+
+**Setup (Phase 1)**
+
+1. Create a key at [Google AI Studio](https://aistudio.google.com/apikey) and set `GEMINI_API_KEY` in `.env.local` and in Vercel.
+2. On a public deployment, set `GEMINI_ALLOWED_EMAILS` to your own Google account.
+3. Republish [`firestore.rules`](firestore.rules): it now also allows `users/{uid}/pending`.
+
+> Privacy: with Gemini enabled, pasted email text is sent to Google for parsing. On the free tier Google may use prompts to improve its products; see the Gemini API terms.
+
+**Phase 2: daily Gmail sync (scaffold)**
+
+`vercel.json` schedules `GET /api/sync-emails` every day at 01:00 UTC (9:00 AM MYT). The route checks `CRON_SECRET`, fetches the last day of likely recruiting emails from Gmail, and runs them through the parser and `autoTrackService`. Until the Gmail variables are set it returns a JSON message listing what is missing. Still to do: an OAuth flow to get `GMAIL_REFRESH_TOKEN` (keep the Google Cloud consent screen in *Testing* mode with yourself as a test user, so no Google verification is needed), and writing the results to Firestore with the Firebase Admin SDK. Until then the route is a dry run.
 
 ## Scripts
 
@@ -108,11 +163,16 @@ npx playwright install chromium   # first time only
 npm run test:e2e
 ```
 
-Each test runs in a fresh browser context, starting from the seeded sample data, on both a 1440px desktop and a Pixel 7 viewport:
+Each E2E test runs in a fresh browser context, starting from the seeded sample data, on a 1440px desktop and a Pixel 7 viewport, each in light and dark theme:
 
 1. **Dashboard**: KPI cards, the status chart and the top-roles table render.
 2. **Add job**: validation blocks an empty form; the new job appears in the right board column, survives a reload and is found by Req ID search.
 3. **Change status**: the card moves columns, the change survives a reload, and the detail page shows the new status.
+4. **Simulate email sync**: four cards move to the right columns, the Daily Digest lists the new action with its deadline, *Mark done* clears it, and a second run reports everything as already synced.
+5. **Activity log & Pending review**: the updated job's timeline shows the email and the status change; the unmatched email survives a reload and becomes a new job in one click.
+6. **Paste an email**: the preview shows the parsed fields, the matched job and the status change before anything is saved; applying it updates the job.
+
+Unit tests in `tests/unit` cover the rule-based parser (events, company, role, Req ID, deadline formats), forward-only status rules, matching order and duplicate detection.
 
 The test server is a production build with `NEXT_PUBLIC_DATA_MODE=local`, so no Firebase project is needed. Note that this overwrites `.next`, so run `npm run build` again before deploying from the same folder.
 

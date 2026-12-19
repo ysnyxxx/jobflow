@@ -51,3 +51,46 @@ export function formatDate(iso: string): string {
   if (Number.isNaN(d.getTime())) return '—';
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function localDayNumber(d: Date): number {
+  return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY_MS;
+}
+
+export interface DeadlineInfo {
+  label: string;
+  tone: 'overdue' | 'soon' | 'later';
+  days: number;
+}
+
+/** "Due today", "Due in 3 days", "Overdue by 2 days" for a YYYY-MM-DD deadline. */
+export function deadlineInfo(isoDate: string, now: Date = new Date()): DeadlineInfo | null {
+  const m = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const days = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / DAY_MS - localDayNumber(now);
+  const date = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  if (days < 0) return { label: `Overdue by ${-days} day${days === -1 ? '' : 's'} (${date})`, tone: 'overdue', days };
+  if (days === 0) return { label: `Due today (${date})`, tone: 'soon', days };
+  if (days === 1) return { label: `Due tomorrow (${date})`, tone: 'soon', days };
+  return { label: `Due in ${days} days (${date})`, tone: days <= 3 ? 'soon' : 'later', days };
+}
+
+/** "just now", "5 min ago", "3 h ago", "2 days ago". */
+export function timeAgo(iso: string, now: number = Date.now()): string {
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return '';
+  const mins = Math.round((now - t) / 60_000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.round(hours / 24);
+  return days < 30 ? `${days} day${days === 1 ? '' : 's'} ago` : formatDate(iso);
+}
+
+export function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}

@@ -3,13 +3,14 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Suspense } from 'react';
-import { Cloud, HardDrive, KanbanSquare, LayoutDashboard, LogOut } from 'lucide-react';
+import { Cloud, HardDrive, KanbanSquare, LayoutDashboard, LogOut, MailCheck } from 'lucide-react';
 import ThemeToggle from './ThemeToggle';
 import { useJobs } from './Providers';
 
 const LINKS = [
   { href: '/', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/board', label: 'Board', icon: KanbanSquare },
+  { href: '/sync', label: 'Sync', icon: MailCheck },
 ] as const;
 
 function NavLinks({ pathname }: { pathname: string | null }) {
@@ -27,7 +28,8 @@ function NavLinks({ pathname }: { pathname: string | null }) {
               }`}
             >
               <Icon className="h-4 w-4" aria-hidden />
-              {label}
+              {/* Icons only on phones so the bar fits 375px; the label stays available to screen readers. */}
+              <span className="sr-only sm:not-sr-only">{label}</span>
             </Link>
           </li>
         );
@@ -61,7 +63,7 @@ export default function Navbar() {
 
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-bg">
-      <nav aria-label="Main" className="mx-auto flex h-14 max-w-7xl items-center gap-4 px-4 sm:px-6">
+      <nav aria-label="Main" className="mx-auto flex h-14 max-w-7xl items-center gap-2 px-4 sm:gap-4 sm:px-6">
         <Logo />
         <Suspense fallback={<NavLinks pathname={null} />}>
           <ActiveNavLinks />

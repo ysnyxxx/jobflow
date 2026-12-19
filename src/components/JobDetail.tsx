@@ -3,11 +3,12 @@
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { ArrowLeft, ExternalLink, FileQuestion, Trash2 } from 'lucide-react';
-import { formatDate } from '@/lib/status';
+import { AlarmClock, ArrowLeft, Check, ExternalLink, FileQuestion, Trash2 } from 'lucide-react';
+import { deadlineInfo, formatDate, timeAgo } from '@/lib/status';
+import ActivityTimeline from './ActivityTimeline';
 import { JobForm } from './JobModal';
 import { useJobs } from './Providers';
-import { EmptyState, ScoreBadge, Skeleton, StatusBadge, btnDanger, btnSecondary } from './ui';
+import { AutoTrackBadge, EmptyState, ScoreBadge, Skeleton, StatusBadge, btnDanger, btnSecondary } from './ui';
 
 export function JobDetailSkeleton() {
   return (
@@ -22,7 +23,7 @@ export function JobDetailSkeleton() {
 export default function JobDetail() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { jobs, state, updateJob, deleteJob } = useJobs();
+  const { jobs, state, updateJob, deleteJob, clearAction } = useJobs();
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -65,6 +66,32 @@ export default function JobDetail() {
         )}
       </header>
 
+      {(job.actionRequired || job.lastEventSummary) && (
+        <section aria-label="Latest update" className="rounded-lg border border-line bg-surface p-4 sm:p-5">
+          {job.lastEventSummary && (
+            <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
+              <AutoTrackBadge />
+              <span className="text-fg">{job.lastEventSummary}</span>
+              {job.lastAutoUpdatedAt && <span className="text-xs text-subtle">· {timeAgo(job.lastAutoUpdatedAt)}</span>}
+            </p>
+          )}
+          {job.actionRequired && (
+            <div className="mt-3 flex flex-col gap-3 rounded-md bg-accent-soft p-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-2">
+                <AlarmClock className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden />
+                <div>
+                  <p className="text-sm font-medium text-fg">{job.actionRequired}</p>
+                  {job.actionDeadline && <p className="text-xs text-muted">{deadlineInfo(job.actionDeadline)?.label}</p>}
+                </div>
+              </div>
+              <button type="button" className={btnSecondary} onClick={() => void clearAction(job.id)}>
+                <Check className="h-4 w-4" aria-hidden /> Mark done
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
       <section aria-label="Edit application" className="rounded-lg border border-line bg-surface p-4 sm:p-6">
         <JobForm
           key={job.updatedAt}
@@ -73,6 +100,13 @@ export default function JobDetail() {
           notesRows={8}
           onSubmit={(input) => updateJob(job.id, input)}
         />
+      </section>
+
+      <section aria-labelledby="activity-h" className="rounded-lg border border-line bg-surface p-4 sm:p-6">
+        <h2 id="activity-h" className="mb-4 font-display text-lg font-semibold">
+          Activity
+        </h2>
+        <ActivityTimeline entries={job.activityLog ?? []} />
       </section>
 
       <section aria-labelledby="danger-h" className="rounded-lg border border-line bg-surface p-4 sm:p-6">

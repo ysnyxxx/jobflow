@@ -1,6 +1,7 @@
 import Papa from 'papaparse';
 import { JOB_STATUSES, type JobApplication, type JobInput, type JobStatus } from '@/types/job';
 import { buildJob, normalizeInput } from './jobService';
+import { appendLog, pickAutoFields } from './autoTrackService';
 
 /** Column headers used for export. Import accepts these plus common aliases. */
 export const CSV_HEADERS = ['Company', 'Role', 'Req ID', 'Location', 'Score', 'Current Status', 'URL', 'Notes', 'Updated At'] as const;
@@ -107,7 +108,11 @@ export function mergeImportedJobs(existing: JobApplication[], incoming: JobInput
   for (const row of incoming) {
     const match = (row.reqId && byReq.get(norm(row.reqId))) || byKey.get(keyOf(row));
     if (!match) {
-      const job = buildJob(row);
+      const built = buildJob(row);
+      const job: JobApplication = {
+        ...built,
+        activityLog: appendLog({}, { source: 'csv', event: 'Imported', summary: 'Added from CSV import', timestamp: built.updatedAt }),
+      };
       toSave.push(job);
       if (job.reqId) byReq.set(norm(job.reqId), job);
       byKey.set(keyOf(job), job);
@@ -132,7 +137,19 @@ export function mergeImportedJobs(existing: JobApplication[], incoming: JobInput
       unchanged++;
       continue;
     }
-    const job = buildJob(merged, match.id);
+    const built = buildJob(merged, match.id);
+    const statusChanged = built.status !== match.status;
+    const job: JobApplication = {
+      ...pickAutoFields(match),
+      ...built,
+      activityLog: appendLog(match, {
+        source: 'csv',
+        event: statusChanged ? 'Status changed' : 'Updated',
+        summary: statusChanged ? `Status changed from ${match.status} to ${built.status} by CSV import` : 'Updated from CSV import',
+        timestamp: built.updatedAt,
+        ...(statusChanged ? { fromStatus: match.status, toStatus: built.status } : {}),
+      }),
+    };
     toSave.push(job);
     if (job.reqId) byReq.set(norm(job.reqId), job);
     byKey.set(keyOf(job), job);
