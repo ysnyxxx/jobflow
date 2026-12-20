@@ -97,7 +97,10 @@ export interface JobMatch {
 /**
  * Matching order:
  * 1. Req ID: the parsed Req ID, or any tracked Req ID that appears in the email.
- * 2. Company + role: the company (parsed, or named in the email) and the closest role title.
+ * 2. Company + role: the company and the closest role title. The parsed company wins; a company
+ *    merely named in the email counts only when none was parsed, because job-board emails list
+ *    other employers' jobs under "jobs you might like". Two equally close roles are a tie, and a
+ *    tie is left for Pending review rather than guessed.
  * 3. Company alone, when the user has exactly one active role at that company.
  */
 export function matchJob(jobs: JobApplication[], parsed: ParsedEmail, email: EmailInput): JobMatch | null {
@@ -111,15 +114,20 @@ export function matchJob(jobs: JobApplication[], parsed: ParsedEmail, email: Ema
   const byText = jobs.find((j) => j.reqId && compact(j.reqId).length >= 4 && compactText.includes(compact(j.reqId)));
   if (byText) return { job: byText, by: 'reqId' };
 
-  const candidates = jobs.filter((j) => (parsed.company && companiesMatch(j.company, parsed.company)) || textContains(text, j.company));
+  const candidates = parsed.company
+    ? jobs.filter((j) => companiesMatch(j.company, parsed.company!))
+    : jobs.filter((j) => textContains(text, j.company));
   if (!candidates.length) return null;
 
   const role = parsed.role;
   if (role) {
-    const best = candidates
+    const [best, next] = candidates
       .map((job) => ({ job, score: roleSimilarity(job.role, role) }))
-      .sort((a, b) => b.score - a.score)[0];
-    if (best.score >= 0.5) return { job: best.job, by: 'company+role' };
+      .sort((a, b) => b.score - a.score);
+    if (best.score >= 0.5) {
+      if (next && next.score === best.score) return null;
+      return { job: best.job, by: 'company+role' };
+    }
   } else {
     // No parsed role: a role title quoted in the email still identifies the job.
     const named = candidates.filter((j) => textContains(text, j.role));

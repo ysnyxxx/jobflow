@@ -137,6 +137,35 @@ test.describe('matching and batch sync', () => {
     expect(matchJob(jobs, { ...blank(), company: 'Unknown Corp', role: 'Engineer' }, { subject: '', from: '', body: '' })).toBeNull();
   });
 
+  test('a company only listed under "jobs you might like" does not steal the match', () => {
+    const board: JobApplication[] = [
+      { ...jobs[0], id: 'a', company: 'Harbour Retail Bhd', role: 'Junior Software Developer', status: 'Applied' },
+      { ...jobs[0], id: 'b', company: 'Northwind Capital', role: 'Junior Software Developer', status: 'To Apply' },
+    ];
+    const email = {
+      from: 'noreply@jobstreet.com',
+      subject: 'Your application was submitted',
+      body: 'Your application for Junior Software Developer was successfully submitted to Harbour Retail Bhd.\n\nJobs you might like\nJunior Software Developer\nNorthwind Capital',
+    };
+    const parsed = { ...blank(), company: 'Harbour Retail Bhd', role: 'Junior Software Developer' };
+    expect(matchJob(board, parsed, email)).toMatchObject({ by: 'company+role', job: { id: 'a' } });
+    // A parsed company with no tracked job is not rescued by a company the email only mentions.
+    expect(matchJob(board, { ...parsed, company: 'Brand New Sdn Bhd' }, email)).toBeNull();
+    // With no parsed company, a company named in the email still counts.
+    expect(matchJob(board.slice(1), { ...parsed, company: null }, email)).toMatchObject({ job: { id: 'b' } });
+  });
+
+  test('two equally close roles at one company go to review instead of a guess', () => {
+    const board: JobApplication[] = [
+      { ...jobs[0], id: 'r1', company: 'Signal Systems', role: 'Software Test Engineer (Fresh Graduate) (R100)', status: 'To Apply' },
+      { ...jobs[0], id: 'r2', company: 'Signal Systems', role: 'Software Test Engineer (Fresh Graduate) (R200)', reqId: 'R200', status: 'Applied' },
+    ];
+    const email = { from: 'careers@signal.example', subject: 'Application received', body: 'Thank you for applying.' };
+    expect(matchJob(board, { ...blank(), company: 'Signal Systems', role: 'Software Test Engineer (Fresh Graduate)' }, email)).toBeNull();
+    // The Req ID still settles it.
+    expect(matchJob(board, { ...blank(), company: 'Signal Systems', role: 'Software Test Engineer (Fresh Graduate)', reqId: 'R200' }, email)).toMatchObject({ job: { id: 'r2' } });
+  });
+
   test('the demo inbox updates four jobs and queues one suggestion', () => {
     const items = createMockEmails(NOW.getTime()).map((email) => ({ email, parsed: parseEmailWithRules(email, NOW), parser: 'rules' as const }));
     const result = runAutoTrack(jobs, [], items, NOW.toISOString());
