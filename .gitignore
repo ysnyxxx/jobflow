@@ -69,3 +69,6 @@ $RECYCLE.BIN/
 *.swp
 *~
 .claude/settings.local.json
+
+# Demo video recordings (npm run record-demo)
+/demo/
