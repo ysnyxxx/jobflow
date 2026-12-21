@@ -43,7 +43,7 @@ const COMPANY_SUFFIX = /\b(?:inc|llc|ltd|limited|corp|corporation|co|company|plc
 const STOP_WORDS = new Set(['the', 'a', 'an', 'of', 'and', 'for', 'in', 'at', 'to', 'with', 'role', 'position', 'opening']);
 
 function normalize(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
 function normCompany(value: string): string {
@@ -51,7 +51,7 @@ function normCompany(value: string): string {
 }
 
 function compact(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 }
 
 export function companiesMatch(a: string, b: string): boolean {

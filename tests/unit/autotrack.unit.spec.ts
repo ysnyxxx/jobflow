@@ -484,6 +484,17 @@ test.describe('Google Sheets sync', () => {
     expect(planSheetSync(jobs(), [['Employer', 'Score'], ['Orbit', '4']]).missingRequired).toEqual(['role']);
   });
 
+  test('a company written in Chinese is matched on the next sync, not added again', () => {
+    const values = grid(['北京示例科技有限公司', 'SAP BI (Fresh Graduate)', 'KL', '3.5', 'To Apply', '', '', '']);
+    const first = planSheetSync(jobs(), values, NOW.toISOString());
+    expect(first.counts.added).toBe(1);
+    const second = planSheetSync([...jobs(), ...first.created], values, NOW.toISOString());
+    expect(second.counts).toEqual({ added: 0, updated: 0, unchanged: 1, skipped: 0 });
+    // Different Chinese companies still count as different.
+    const other = grid(['上海另一家公司', 'SAP BI (Fresh Graduate)', 'KL', '3.5', 'To Apply', '', '', '']);
+    expect(planSheetSync([...jobs(), ...first.created], other, NOW.toISOString()).counts.added).toBe(1);
+  });
+
   test('bilingual and "A / B" headers are recognised; Skip and Ineligible rows are not imported', () => {
     const values = [
       ['Applied / Status Flag (状态标记)', 'Company Name (公司名称)', 'Target Role / Programme (目标岗位/项目)', 'Location (地点)', 'Direct Apply Link (雇主专属页 / 官方直达链接)', 'Current Status (当前进度)', 'Score (评分)', 'Notes / Follow-up (备注)'],
