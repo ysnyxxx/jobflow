@@ -2,12 +2,14 @@ import type { JobApplication, JobInput, JobStatus } from '@/types/job';
 import { appendLog, findDuplicateJob, roleSimilarity } from './autoTrackService';
 import { normalizeJobFields } from './jobFields';
 import { mapColumns, parseStatus } from './csv';
+import { OPTIONAL_COLUMNS, type OptionalColumn } from './sheetColumns';
 import { buildJob, normalizeInput, normalizeScore } from './jobService';
 
 /*
  * Google Sheets → JobFlow. The Sheet is the source of truth for which jobs exist and their score,
- * location, link, Req ID and notes. Status only moves forward: a Sheet that still says "Applied"
- * never undoes an Interview that Gmail Auto-Track already recorded. Nothing is ever deleted.
+ * location, link, Req ID and notes. Status only moves forward, and only when the Sheet's status
+ * changed since the last sync: a Sheet that still says "Applied" never undoes an Interview that
+ * Gmail Auto-Track recorded, nor re-applies a status the user undid. Nothing is ever deleted.
  * Pure functions, so the server route and the unit tests share them.
  */
 
@@ -15,8 +17,8 @@ export interface SheetRow {
   /** 1-based row number in the Sheet, for messages. */
   row: number;
   input: JobInput;
-  /** Which cells had a value: an empty cell never overwrites what JobFlow has. */
-  has: { score: boolean; status: boolean; location: boolean };
+  /** Which cells had a value: an empty cell never overwrites what JobFlow has. For notes: whether the column exists. */
+  has: { score: boolean; status: boolean; location: boolean; notes: boolean };
 }
 
 export interface ParsedSheet {
@@ -28,17 +30,19 @@ export interface ParsedSheet {
   /** Header cells that match no JobFlow field (shown so the user can rename them). */
   unmapped: string[];
   missingRequired: ('company' | 'role')[];
+  missingOptional: OptionalColumn[];
 }
 
 /** Reads a values grid whose first non-empty row is the header row. */
 export function parseSheet(values: string[][]): ParsedSheet {
   const start = values.findIndex((r) => r.some((c) => String(c ?? '').trim()));
-  if (start < 0) return { rows: [], invalid: 0, excluded: 0, unmapped: [], missingRequired: ['company', 'role'] };
+  if (start < 0) return { rows: [], invalid: 0, excluded: 0, unmapped: [], missingRequired: ['company', 'role'], missingOptional: [...OPTIONAL_COLUMNS] };
   const headers = values[start].map((h) => String(h ?? '').trim());
   const col = mapColumns(headers);
   const used = new Set(Object.values(col));
   const unmapped = headers.filter((h, i) => h && !used.has(i));
   const missingRequired = (['company', 'role'] as const).filter((f) => col[f] < 0);
+  const missingOptional = OPTIONAL_COLUMNS.filter((f) => col[f] < 0);
 
   const rows: SheetRow[] = [];
   let invalid = 0;
@@ -72,10 +76,10 @@ export function parseSheet(values: string[][]): ParsedSheet {
         url: get('url'),
         notes: get('notes'),
       }),
-      has: { score: score !== null, status: Boolean(status), location: Boolean(location) },
+      has: { score: score !== null, status: Boolean(status), location: Boolean(location), notes: col.notes >= 0 },
     });
   }
-  return { rows, invalid, excluded, unmapped, missingRequired };
+  return { rows, invalid, excluded, unmapped, missingRequired, missingOptional };
 }
 
 /** Sheet statuses meaning "not applying": such rows are not imported. */
@@ -142,6 +146,8 @@ export interface SheetSyncCounts {
   unchanged: number;
   /** Invalid rows, Skip/Ineligible rows, and rows that repeat a job earlier in the Sheet. */
   skipped: number;
+  /** New rows not added because the Status column is missing and the user has not confirmed that. */
+  held?: number;
 }
 
 export interface SheetSyncPlan {
@@ -170,19 +176,23 @@ function applyRow(job: JobApplication, { input, has }: SheetRow, now: string): J
   if (has.location) set('location', input.location, 'location');
   set('url', input.url, 'link');
   set('reqId', input.reqId, 'Req ID');
-  const notes = mergeNotes(job.notes, job.sheetNotes, input.notes);
-  if (notes !== job.notes) {
-    next.notes = notes;
-    changed.push('notes');
+  // Without a Notes column (renamed or removed), the notes from the last sync are kept.
+  if (has.notes) {
+    const notes = mergeNotes(job.notes, job.sheetNotes, input.notes);
+    if (notes !== job.notes) {
+      next.notes = notes;
+      changed.push('notes');
+    }
+    next.sheetNotes = input.notes;
   }
-  next.sheetNotes = input.notes;
 
-  const statusChanged = has.status && sheetShouldChangeStatus(job.status, input.status);
+  next.sheetStatus = has.status ? input.status : (job.sheetStatus ?? 'To Apply');
+  const statusChanged = has.status && input.status !== job.sheetStatus && sheetShouldChangeStatus(job.status, input.status);
   if (statusChanged) next.status = input.status;
 
   if (!changed.length && !statusChanged) {
-    // Remember the Sheet's notes even when nothing visible changed (first sync of an existing job).
-    return next.sheetNotes !== job.sheetNotes ? next : null;
+    // Remember the Sheet's notes and status even when nothing visible changed.
+    return next.sheetNotes !== job.sheetNotes || next.sheetStatus !== job.sheetStatus ? next : null;
   }
   next.updatedAt = now;
   const parts = [...(statusChanged ? [`status ${job.status} → ${input.status}`] : []), ...changed];
@@ -196,7 +206,13 @@ function applyRow(job: JobApplication, { input, has }: SheetRow, now: string): J
   return next;
 }
 
-export function planSheetSync(jobs: JobApplication[], values: string[][], now: string = new Date().toISOString()): SheetSyncPlan {
+export function planSheetSync(
+  jobs: JobApplication[],
+  values: string[][],
+  now: string = new Date().toISOString(),
+  /** false = only update existing jobs; new rows count as held. */
+  { addRows = true }: { addRows?: boolean } = {},
+): SheetSyncPlan {
   const sheet = parseSheet(values);
   const known = [...jobs];
   const seen = new Set<string>();
@@ -211,11 +227,16 @@ export function planSheetSync(jobs: JobApplication[], values: string[][], now: s
       counts.skipped++; // the same job appears twice in the Sheet: the first row wins
       continue;
     }
+    if (!existing && !addRows) {
+      counts.held = (counts.held ?? 0) + 1;
+      continue;
+    }
     if (!existing) {
       const job: JobApplication = {
         ...buildJob(row.input),
         updatedAt: now,
         sheetNotes: row.input.notes,
+        sheetStatus: row.input.status,
         activityLog: appendLog({}, { source: 'sheet', event: 'Imported', summary: 'Added from Google Sheets', timestamp: now }),
       };
       created.push(job);
@@ -228,7 +249,7 @@ export function planSheetSync(jobs: JobApplication[], values: string[][], now: s
     const next = applyRow(existing, row, now);
     if (next) {
       updated.set(next.id, next);
-      // Only a visible change counts as "updated" (remembering the Sheet's notes does not).
+      // Only a visible change counts as "updated" (remembering the Sheet's notes and status does not).
       if (next.updatedAt !== existing.updatedAt) counts.updated++;
       else counts.unchanged++;
     } else counts.unchanged++;

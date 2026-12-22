@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { AlarmClock, ArrowLeft, Check, ExternalLink, FileQuestion, Trash2 } from 'lucide-react';
 import { deadlineInfo, formatDate, timeAgo } from '@/lib/status';
+import { undoableChange } from '@/lib/undoStatus';
 import ActivityTimeline from './ActivityTimeline';
 import { JobForm } from './JobModal';
 import { useJobs } from './Providers';
@@ -23,7 +24,7 @@ export function JobDetailSkeleton() {
 export default function JobDetail() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { jobs, state, updateJob, deleteJob, clearAction } = useJobs();
+  const { jobs, state, updateJob, undoStatus, deleteJob, clearAction } = useJobs();
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -106,7 +107,7 @@ export default function JobDetail() {
         <h2 id="activity-h" className="mb-4 font-display text-lg font-semibold">
           Activity
         </h2>
-        <ActivityTimeline entries={job.activityLog ?? []} />
+        <ActivityTimeline entries={job.activityLog ?? []} undoableId={undoableChange(job)?.id} onUndo={() => void undoStatus(job.id)} />
       </section>
 
       <section aria-labelledby="danger-h" className="rounded-lg border border-line bg-surface p-4 sm:p-6">

@@ -64,6 +64,12 @@ export interface ActivityLogEntry {
   emailId?: string;
   fromStatus?: JobStatus;
   toStatus?: JobStatus;
+  /** The sender's company domain, used to match later emails. */
+  emailDomain?: string;
+  /** What an email's status change replaced, so undo can bring it back. */
+  before?: Pick<AutoTrackFields, 'lastEventSummary' | 'actionRequired' | 'actionDeadline' | 'lastAutoUpdatedAt'>;
+  /** This entry is the undo of a status change. */
+  undo?: boolean;
 }
 
 /** Fields maintained by Auto-Track. Editing the form never clears them. */
@@ -75,6 +81,8 @@ export interface AutoTrackFields {
   activityLog?: ActivityLogEntry[];
   /** The Notes cell from Google Sheets at the last sync, so notes added in JobFlow can be told apart and kept. */
   sheetNotes?: string;
+  /** The row's status at the last sync. A Sheet status is applied only when it changes. Set = this job is in the Sheet. */
+  sheetStatus?: JobStatus;
 }
 
 export interface EmailInput {

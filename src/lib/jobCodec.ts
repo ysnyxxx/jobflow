@@ -32,6 +32,17 @@ export function toFirestore(value: object): Record<string, unknown> {
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
 
+function beforeFromUnknown(value: unknown): ActivityLogEntry['before'] {
+  if (!value || typeof value !== 'object') return undefined;
+  const b = value as Record<string, unknown>;
+  return {
+    lastEventSummary: str(b.lastEventSummary),
+    actionRequired: str(b.actionRequired),
+    actionDeadline: str(b.actionDeadline),
+    lastAutoUpdatedAt: str(b.lastAutoUpdatedAt),
+  };
+}
+
 function logFromUnknown(value: unknown): ActivityLogEntry[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const entries = value.flatMap((e): ActivityLogEntry[] => {
@@ -50,6 +61,9 @@ function logFromUnknown(value: unknown): ActivityLogEntry[] | undefined {
         emailId: str(r.emailId),
         fromStatus: isJobStatus(r.fromStatus) ? r.fromStatus : undefined,
         toStatus: isJobStatus(r.toStatus) ? r.toStatus : undefined,
+        emailDomain: str(r.emailDomain),
+        before: beforeFromUnknown(r.before),
+        undo: r.undo === true ? true : undefined,
       },
     ];
   });
@@ -75,6 +89,7 @@ export function fromUnknown(id: string, data: Record<string, unknown>): JobAppli
     lastAutoUpdatedAt: str(data.lastAutoUpdatedAt),
     activityLog: logFromUnknown(data.activityLog),
     sheetNotes: str(data.sheetNotes),
+    sheetStatus: isJobStatus(data.sheetStatus) ? data.sheetStatus : undefined,
   };
 }
 

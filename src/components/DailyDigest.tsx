@@ -1,11 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { AlarmClock, ArrowRight, Check, Inbox, Sparkles } from 'lucide-react';
+import { AlarmClock, ArrowRight, Check, Inbox, Sparkles, Undo2 } from 'lucide-react';
 import { deadlineInfo, timeAgo } from '@/lib/status';
+import { undoableChange } from '@/lib/undoStatus';
 import type { JobApplication } from '@/types/job';
 import { useJobs } from './Providers';
-import { AutoTrackBadge, StatusBadge } from './ui';
+import { AutoTrackBadge, StatusBadge, undoBtn } from './ui';
 
 const RECENT_WINDOW_MS = 72 * 60 * 60 * 1000;
 
@@ -25,7 +26,7 @@ function byDeadline(a: JobApplication, b: JobApplication): number {
 
 /** Dashboard section: what needs doing, and what Auto-Track changed in the last 72 hours. */
 export default function DailyDigest({ jobs }: { jobs: JobApplication[] }) {
-  const { clearAction, pending } = useJobs();
+  const { clearAction, pending, undoStatus } = useJobs();
   const now = new Date();
 
   const actions = jobs.filter((j) => j.actionRequired && j.status !== 'Rejected').sort(byDeadline);
@@ -107,13 +108,25 @@ export default function DailyDigest({ jobs }: { jobs: JobApplication[] }) {
             </p>
           ) : (
             <ul className="mt-3 divide-y divide-line" aria-label="Auto-updated applications">
-              {recent.map((j) => (
+              {recent.map((j) => {
+                const change = undoableChange(j);
+                return (
                 <li key={j.id} className="py-3 first:pt-0 last:pb-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <Link href={`/jobs/${j.id}`} className="rounded text-sm font-medium text-fg hover:text-accent focus-ring">
                       {j.company} · {j.role}
                     </Link>
                     <StatusBadge status={j.status} />
+                    {change?.source === 'email_ai' && (
+                      <button
+                        type="button"
+                        className={undoBtn}
+                        onClick={() => void undoStatus(j.id)}
+                        aria-label={`Undo: move ${j.company} back to ${change.fromStatus}`}
+                      >
+                        <Undo2 className="h-3.5 w-3.5" aria-hidden /> Undo
+                      </button>
+                    )}
                   </div>
                   <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
                     <AutoTrackBadge />
@@ -121,7 +134,8 @@ export default function DailyDigest({ jobs }: { jobs: JobApplication[] }) {
                     <span className="text-subtle">· {timeAgo(j.lastAutoUpdatedAt!, now.getTime())}</span>
                   </p>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </div>

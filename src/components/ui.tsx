@@ -80,6 +80,9 @@ export const btnPrimary = `${btnBase} bg-ink text-ink-fg hover:bg-ink-hover`;
 export const btnSecondary = `${btnBase} border border-line bg-surface text-fg hover:bg-surface-2`;
 export const btnGhost = `${btnBase} text-muted hover:bg-surface-2 hover:text-fg`;
 export const btnDanger = `${btnBase} bg-danger text-white hover:opacity-90 dark:text-ink-fg`;
+/** Small inline action in lists. */
+export const undoBtn =
+  'focus-ring inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-line px-2 text-xs font-medium text-muted transition-colors hover:bg-surface-2 hover:text-fg';
 export const inputCls =
   'w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-sm text-fg placeholder:text-subtle transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25 aria-[invalid=true]:border-danger aria-[invalid=true]:ring-danger/20';
 export const iconBtn =

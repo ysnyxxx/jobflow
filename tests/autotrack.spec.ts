@@ -154,4 +154,28 @@ test.describe('Auto-Track', () => {
     await expect(page.getByRole('heading', { name: 'Graduate Backend Engineer', level: 1 })).toBeVisible();
     await expect(page.getByTestId('activity-log').getByRole('listitem').filter({ hasText: 'Application was not successful' })).toBeVisible();
   });
+
+  test('a status change made by an email can be undone, and a second sync does not repeat it', async ({ page }) => {
+    await simulateSync(page);
+    await page.goto('/');
+    const digest = page.getByTestId('daily-digest');
+    await digest.getByRole('button', { name: 'Undo: move Brightpath Fintech back to Applied' }).click();
+    await expect(page.getByTestId('toast').filter({ hasText: 'Brightpath Fintech moved back to Applied.' })).toBeVisible();
+
+    await page.goto('/jobs/sample-5'); // Cobalt Health
+    const log = page.getByTestId('activity-log');
+    await log.getByRole('button', { name: 'Undo: move back to Applied' }).click();
+    await expect(log.getByRole('listitem').first()).toContainText('Undid the change to Assessment');
+    await expect(log.getByRole('button', { name: /^Undo/ })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Edit application' }).getByRole('combobox', { name: /^Status/ })).toHaveValue('Applied');
+
+    await openSyncCenter(page);
+    await page.getByRole('button', { name: 'Simulate email sync' }).click();
+    await expect(page.getByTestId('sync-summary')).toHaveText('0 updated, 0 new suggestions, 5 already synced');
+    await page.goto('/board');
+    await waitForBoard(page);
+    for (const company of ['Brightpath Fintech', 'Cobalt Health']) {
+      await expect(page.getByTestId('column-Applied').getByTestId('job-card').filter({ hasText: company })).toBeVisible();
+    }
+  });
 });

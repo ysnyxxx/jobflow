@@ -5,6 +5,7 @@ import { AlertTriangle, CheckCircle2, ExternalLink, RefreshCw, Sheet } from 'luc
 import { sheetsApi, sheetsSummary, type SheetsStatusResponse } from '@/lib/sheetsClient';
 import type { SheetSyncCounts } from '@/lib/sheetSync';
 import { formatDateTime, timeAgo } from '@/lib/status';
+import ColumnCheckDialog, { ColumnIssueList } from './ColumnCheckDialog';
 import { useJobs } from './Providers';
 import { useToast } from './Toast';
 import { Panel, btnPrimary } from './ui';
@@ -42,6 +43,7 @@ export default function SheetsSyncCard() {
   // undefined = loading, null = could not load
   const [status, setStatus] = useState<SheetsStatusResponse | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const [toConfirm, setToConfirm] = useState<string[] | null>(null);
   const [lastRun, setLastRun] = useState<SheetSyncCounts | null>(null);
 
   const load = useCallback(async () => {
@@ -64,16 +66,19 @@ export default function SheetsSyncCard() {
     };
   }, [load]);
 
-  const sync = async () => {
+  const sync = async (confirmed: string[] = []) => {
+    setToConfirm(null);
     const token = await getIdToken();
     if (!token) return;
     setBusy(true);
     try {
-      const r = await sheetsApi.sync(token);
+      const r = await sheetsApi.sync(token, confirmed);
       if (r.ok) {
         setLastRun(r);
         notify(`Google Sheets: ${sheetsSummary(r)}.`);
         await refresh();
+      } else if (r.needsConfirm?.length) {
+        setToConfirm(r.needsConfirm);
       } else {
         notify(r.error, 'error');
       }
@@ -129,8 +134,8 @@ export default function SheetsSyncCard() {
     body = (
       <>
         <p className="mt-1 max-w-2xl text-sm text-muted">
-          The Sheet is the source of truth for jobs and match scores. Status only moves forward, so a stage Gmail already recorded is never undone.
-          Nothing in JobFlow is deleted.
+          The Sheet decides which jobs exist and their score, location, link and Req ID. Status can move forward from the Sheet, Gmail or you, and a
+          change you undo stays undone until the Sheet&apos;s status changes. Notes from both sides are kept. Nothing in JobFlow is deleted.
         </p>
         <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
           <dt className="text-subtle">Sheet</dt>
@@ -166,7 +171,16 @@ export default function SheetsSyncCard() {
             <span className="min-w-0 break-words">{status.lastError}</span>
           </p>
         )}
-        {status.unmapped && status.unmapped.length > 0 && (
+        {status.unconfirmedIssues && status.unconfirmedIssues.length > 0 && (
+          <div role="alert" className="mt-3 rounded-md bg-danger-soft p-3 text-sm text-danger" data-testid="sheets-columns">
+            <p className="mb-1 flex items-start gap-2 font-medium">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> The last automatic sync found column problems
+            </p>
+            <ColumnIssueList issues={status.unconfirmedIssues} />
+            <p className="mt-2">Fix them in the Sheet, or click Sync Sheets now to confirm them.</p>
+          </div>
+        )}
+        {status.unmapped && status.unmapped.length > 0 && !status.unconfirmedIssues?.length && (
           <p className="mt-3 text-xs text-muted">
             Columns not used: {status.unmapped.join(', ')}. Rename a column (for example to Company, Role, Location, Score, Status, Req ID, URL or Notes)
             to sync it.
@@ -189,6 +203,7 @@ export default function SheetsSyncCard() {
     <Panel aria-labelledby="sheets-h" className="p-4 sm:p-5" data-testid="sheets-card">
       <Heading connected={Boolean(status?.configured && status.allowed && status.lastSyncedAt && !status.lastError)} />
       {body}
+      <ColumnCheckDialog issues={toConfirm} onCancel={() => setToConfirm(null)} onConfirm={() => void sync(toConfirm ?? [])} />
       <span className="sr-only" aria-live="polite">
         {busy ? 'Syncing Google Sheets' : ''}
       </span>

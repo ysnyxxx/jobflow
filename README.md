@@ -122,7 +122,7 @@ Pasted email / Simulate email sync (Sync Center) ──► /api/parse-email ┤ 
                                        Gemini 3.5 Flash-Lite, JSON schema output
                                        (fallback: rule-based keyword parser)
                                                                       ▼
-                                  autoTrackService: match by Req ID → company + role → company
+                                  autoTrackService: match by Req ID → company + role → company → sender domain
                                   apply forward-only status change, action + deadline, activity log
                                                                       ▼
                               Firestore users/{uid}/jobs  +  users/{uid}/pending (unmatched)
@@ -133,7 +133,8 @@ Pasted email / Simulate email sync (Sync Center) ──► /api/parse-email ┤ 
 **How it decides**
 
 - **Parser**: `/api/parse-email` uses Gemini only when `GEMINI_API_KEY` is set *and* the request carries a valid Firebase ID token (verified server-side with `jose` against Google's public keys), optionally limited to `GEMINI_ALLOWED_EMAILS`. Everyone else, including demo visitors and the E2E tests, gets the rule-based parser, so the feature always works and nobody can spend your Gemini quota.
-- **Matching**: an exact Req ID first (also one quoted anywhere in the email), then company + the closest role title, then the company alone if you have exactly one active role there.
+- **Matching**: an exact Req ID first (also one quoted anywhere in the email), then company + the closest role title, then the company alone if you have exactly one active role there. If the company name matches nothing, the **sender's domain** plus the role is tried (`hr@fdmgroup.com` → *FDM Group Malaysia*). Job boards, recruiting systems and personal mailboxes never count as a company's domain, and anything unclear goes to *Pending review*.
+- **Undo**: the latest status change on a job has an **Undo** button (job page and Daily Digest). It restores the previous status and to-do, and the same email or Sheet cell does not apply the change again.
 - **Status changes** only move forward through *Applied → Assessment → Interview → Offer*; *Rejected* and *Offer* always apply. A late "application received" email never undoes an interview.
 - **Duplicates**: every email gets a stable id, so syncing the same email twice changes nothing.
 - **Unmatched** job emails wait in **Pending review** (`/sync`), where you can add them as a new job, link them to an existing one, or dismiss them.
@@ -194,10 +195,11 @@ Google Sheet ──► "Sync Sheets now" (/sync) or daily cron, before Gmail ─
 
 How rows are applied:
 
-- **Columns** are matched by header name, case-insensitive: *Company*, *Role* (or Position, Job Title), *Location*, *Score* (or Match Score), *Status* (or Current Status, Stage), *Req ID* (or Job ID), *URL* (or Link) and *Notes*. Company and Role are required. Other columns are ignored and listed in the Sync Center.
+- **Columns** are matched by header name, case-insensitive: *Company*, *Role* (or Position, Job Title), *Location*, *Score* (or Match Score), *Status* (or Current Status, Stage), *Req ID* (or Job ID), *URL* (or Link) and *Notes*. Company and Role are required. If another column is missing or not recognised (for example after a rename), **Sync Sheets now** lists it and asks before syncing; you confirm each problem once. The daily sync cannot ask, so it runs and shows a warning in the Sync Center. If the Status column is missing, it adds no new rows until you confirm, because it could not tell which rows are marked *Skip*.
 - **New rows** become jobs with exactly the Sheet's values. A blank Score stays **unscored** (shown as —), never a made-up 3.
 - **Existing jobs** (same Req ID, or same company with nearly the same role) take the Sheet's score, location, link and Req ID. A blank cell keeps what JobFlow has.
-- **Status only moves forward.** If the Sheet still says *Applied* but Gmail already moved the job to *Interview*, it stays at Interview. *Rejected* and *On Hold* in the Sheet apply; an *Offer* or *Rejected* already in JobFlow is kept.
+- **Who owns what**: the Sheet owns score, location, link and Req ID, so change those in the Sheet. Status is shared by the Sheet, Gmail and you. JobFlow never writes to the Sheet.
+- **Status only moves forward**, and only when the Sheet's status changed since the last sync, so a status you undid or changed in JobFlow is not set again by the same cell. If the Sheet still says *Applied* but Gmail already moved the job to *Interview*, it stays at Interview. *Rejected* and *On Hold* in the Sheet apply; an *Offer* or *Rejected* already in JobFlow is kept.
 - **Notes**: the Sheet's notes come first, and anything you wrote in JobFlow is kept below them.
 - **Nothing is deleted.** Removing a row from the Sheet leaves the job in JobFlow. A row that repeats a job earlier in the Sheet is skipped.
 - Every change is written to the job's activity log ("Updated from Google Sheets: score, status Applied → Assessment").

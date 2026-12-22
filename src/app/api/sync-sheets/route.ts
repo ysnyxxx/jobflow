@@ -10,6 +10,8 @@ import { missingSheetsSetup } from '@/lib/server/sheets';
  *   GET  — cron (Authorization: Bearer $CRON_SECRET). The daily /api/sync-emails cron also runs
  *          this before Gmail. Syncs every user who has pressed "Sync Sheets now" once.
  *   POST — "Sync Sheets now" in the Sync Center, with the signed-in user's Firebase ID token.
+ *          Answers 409 with `needsConfirm` when columns are missing or unknown; send them back as
+ *          `{ confirmed: [...] }` to go ahead.
  */
 
 export const maxDuration = 60;
@@ -38,8 +40,10 @@ export async function POST(request: Request) {
   const auth = await requireGmailUser(request, 'Google Sheets sync');
   if (!auth.ok) return auth.response;
   try {
-    const r = await syncUserSheet(getAdminDb()!, auth.user.uid, auth.user.email ?? '');
-    return Response.json(r, { status: r.ok ? 200 : 400 });
+    const body = (await request.json().catch(() => null)) as { confirmed?: unknown } | null;
+    const confirmed = Array.isArray(body?.confirmed) ? body.confirmed.filter((c): c is string => typeof c === 'string') : [];
+    const r = await syncUserSheet(getAdminDb()!, auth.user.uid, auth.user.email ?? '', { confirmed });
+    return Response.json(r, { status: r.ok ? 200 : r.needsConfirm ? 409 : 400 });
   } catch (err) {
     return serverError(err, 'Google Sheets sync failed');
   }

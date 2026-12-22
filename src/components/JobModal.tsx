@@ -172,6 +172,11 @@ export function JobForm({ initial, submitLabel, onSubmit, onCancel, notesRows = 
         {label('notes', 'Notes')}
         <textarea {...field('notes')} rows={notesRows} className={inputCls} value={values.notes} onChange={(e) => set('notes', e.target.value)} placeholder="Interview prep, contacts, follow-ups…" />
       </div>
+      {initial?.sheetStatus && (
+        <p className="text-xs text-muted">
+          This job is in your Google Sheet. Change its score, location, link and Req ID there: the next sync replaces them here. Your status and notes are kept.
+        </p>
+      )}
       <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
         {onCancel && (
           <button type="button" className={btnSecondary} onClick={onCancel}>

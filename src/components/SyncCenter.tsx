@@ -13,6 +13,7 @@ import {
   type JobMatch,
   type MatchReason,
 } from '@/lib/autoTrackService';
+import { jobsAtSenderDomain } from '@/lib/emailDomain';
 import { createMockEmails } from '@/lib/mockEmails';
 import { fetchParserStatus, parseEmail, type ParseEmailResponse, type ParserStatusResponse } from '@/lib/parseEmailClient';
 import { deadlineInfo, timeAgo } from '@/lib/status';
@@ -27,6 +28,7 @@ const MATCH_LABEL: Record<MatchReason, string> = {
   reqId: 'Req ID',
   'company+role': 'company and role',
   company: 'company (only active role there)',
+  domain: 'the sender’s domain',
 };
 
 function summaryText(r: AutoTrackResult): string {
@@ -383,9 +385,10 @@ function PendingItem({ s, selected, onSelect }: { s: PendingSuggestion; selected
   const { jobs, addPendingAsJob, linkPendingToJob, dismissPending } = useJobs();
   const uid = useId();
   const options = useMemo(() => {
-    const related = (c: string) => (s.parsed.company && companiesMatch(c, s.parsed.company) ? 0 : 1);
+    const atSender = new Set(jobsAtSenderDomain(jobs, s.email.from)?.jobs.map((j) => j.company));
+    const related = (c: string) => (s.parsed.company && companiesMatch(c, s.parsed.company)) || atSender.has(c) ? 0 : 1;
     return [...jobs].sort((a, b) => related(a.company) - related(b.company) || a.company.localeCompare(b.company));
-  }, [jobs, s.parsed.company]);
+  }, [jobs, s.parsed.company, s.email.from]);
   const [target, setTarget] = useState('');
   const [busy, setBusy] = useState(false);
   const act = async (fn: () => Promise<unknown>) => {

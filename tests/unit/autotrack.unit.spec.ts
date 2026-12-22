@@ -16,6 +16,10 @@ import { extractBody, type GmailEmail } from '../../src/lib/server/gmail';
 import { createGeminiParse, GEMINI_MIN_GAP_MS, inboxQueue, MAX_ATTEMPTS, parseInbox, planInboxSync, type Parse } from '../../src/lib/server/gmailSync';
 import { prefilterEmail } from '../../src/lib/emailPrefilter';
 import { mergeJobEdit } from '../../src/lib/mergeEdit';
+import { domainNamesCompany, senderDomain } from '../../src/lib/emailDomain';
+import { checkColumns, columnIssues } from '../../src/lib/sheetColumns';
+import { undoableChange, undoStatusChange } from '../../src/lib/undoStatus';
+import { fromUnknown, toFirestore } from '../../src/lib/jobCodec';
 import { GeminiError } from '../../src/lib/server/gemini';
 
 /*
@@ -655,5 +659,124 @@ test.describe('Google Sheets sync', () => {
     expect(mergeNotes('From sheet', 'From sheet', 'From sheet')).toBe('From sheet');
     expect(mergeNotes('Old sheet\n\nMine', 'Old sheet', 'New sheet')).toBe('New sheet\n\nMine');
     expect(mergeNotes('Mine', undefined, undefined)).toBe('Mine');
+  });
+});
+
+test.describe('undoing a status change', () => {
+  const job: JobApplication = {
+    id: 'u1', company: 'Nimbus Labs', role: 'QA Engineer', location: 'KL', score: 4, status: 'Assessment', updatedAt: '2026-12-01T00:00:00.000Z',
+    lastEventSummary: 'Assessment invite', actionRequired: 'Complete the test', actionDeadline: '2026-12-24', lastAutoUpdatedAt: '2026-12-01T00:00:00.000Z',
+  };
+  const email = { id: 'gmail-1', from: 'Nimbus Labs <hr@nimbuslabs.com>', subject: 'QA Engineer', body: '' };
+  const parsed = { isJobRelated: true, company: 'Nimbus Labs', role: 'QA Engineer', reqId: null, event: 'Rejected' as const, actionRequired: null, actionDeadline: null, summary: 'Not successful' };
+
+  test('a wrong email update is reverted with its to-do, survives storage, and the same email does not repeat it', () => {
+    const rejected = runAutoTrack([job], [], [{ email, parsed, parser: 'gemini' }], NOW.toISOString()).changedJobs[0];
+    expect(rejected).toMatchObject({ status: 'Rejected', actionRequired: undefined });
+
+    const stored = fromUnknown('u1', toFirestore(rejected))!;
+    const undone = undoStatusChange(stored, '2026-12-20T04:00:00.000Z')!;
+    expect(undone).toMatchObject({ status: 'Assessment', actionRequired: 'Complete the test', actionDeadline: '2026-12-24', lastEventSummary: 'Assessment invite' });
+    expect(undone.activityLog?.at(-1)).toMatchObject({ source: 'manual', fromStatus: 'Rejected', toStatus: 'Assessment', undo: true });
+    expect(undoableChange(undone)).toBeNull();
+
+    const again = runAutoTrack([undone], [], [{ email, parsed, parser: 'gemini' }], NOW.toISOString());
+    expect(again.changedJobs).toEqual([]);
+    expect(again.counts.duplicates).toBe(1);
+  });
+
+  test('a Sheet change that was undone comes back only when the cell changes', () => {
+    const grid = (status: string) => [['Company', 'Role', 'Location', 'Score', 'Status', 'Notes'], ['Nimbus Labs', 'QA Engineer', 'KL', '4', status, '']];
+    const start: JobApplication = { ...job, status: 'To Apply' };
+    const applied = planSheetSync([start], grid('Applied'), NOW.toISOString()).updated[0];
+    expect(applied).toMatchObject({ status: 'Applied', sheetStatus: 'Applied' });
+
+    // Also for changes saved before sheetStatus existed.
+    for (const from of [applied, { ...applied, sheetStatus: undefined }]) {
+      const undone = undoStatusChange(from)!;
+      expect(undone.status).toBe('To Apply');
+      expect(planSheetSync([undone], grid('Applied'), NOW.toISOString()).updated).toEqual([]);
+      expect(planSheetSync([undone], grid('Interview'), NOW.toISOString()).updated[0].status).toBe('Interview');
+    }
+  });
+
+  test('only the change that set the current status can be undone', () => {
+    const log = [{ id: 'a', source: 'manual' as const, event: 'x', summary: 'x', timestamp: '2026-12-01T00:00:00.000Z', fromStatus: 'Applied' as const, toStatus: 'Interview' as const }];
+    expect(undoableChange({ ...job, status: 'Interview', activityLog: log })?.id).toBe('a');
+    expect(undoableChange({ ...job, status: 'Offer', activityLog: log })).toBeNull();
+    expect(undoStatusChange(job)).toBeNull();
+  });
+});
+
+test.describe('Sheet column check', () => {
+  const row = ['Nimbus Labs', 'QA Engineer', 'KL', '4', 'Applied', 'Call Amy'];
+  const full = ['Company', 'Role', 'Location', 'Score', 'Status', 'Notes'];
+  const issuesOf = (headers: string[]) => columnIssues(parseSheet([headers, row]));
+
+  test('a renamed column is reported as missing and unknown, and asked about once', () => {
+    const issues = issuesOf(['Company', 'Role', 'Location', 'Fit %', 'Status', 'Notes']);
+    expect(issues).toEqual(['missing:score', 'missing:url', 'missing:reqId', 'unknown:Fit %']);
+    expect(checkColumns(issues, []).unconfirmed).toEqual(issues);
+
+    const { accepted, unconfirmed } = checkColumns(issues, [], issues);
+    expect(unconfirmed).toEqual([]);
+    // Fixed in the Sheet, then broken again: ask again.
+    const fixed = checkColumns(issuesOf(full), accepted);
+    expect(fixed.unconfirmed).toEqual([]);
+    expect(checkColumns(issues, fixed.accepted).unconfirmed).toEqual(['missing:score', 'unknown:Fit %']);
+  });
+
+  test('without the Notes or Status column nothing already synced is lost', () => {
+    const first = planSheetSync([], [full, row], NOW.toISOString()).created;
+    expect(first[0]).toMatchObject({ notes: 'Call Amy', sheetStatus: 'Applied' });
+    const plan = planSheetSync(first, [['Company', 'Role', 'Location', 'Score', 'Progress', 'Memo'], row], NOW.toISOString());
+    expect(plan.updated).toEqual([]);
+  });
+
+  test('unconfirmed missing Status: existing jobs update, new rows are held back', () => {
+    const first = planSheetSync([], [full, row], NOW.toISOString()).created;
+    const values = [['Company', 'Role', 'Score'], ['Nimbus Labs', 'QA Engineer', '5'], ['Orbit Labs', 'Dev Intern', '3']];
+    const plan = planSheetSync(first, values, '2026-12-21T03:00:00.000Z', { addRows: false });
+    expect(plan.counts).toEqual({ added: 0, updated: 1, unchanged: 0, skipped: 0, held: 1 });
+    expect(plan.updated[0].score).toBe(5);
+  });
+});
+
+test.describe('matching by sender domain', () => {
+  const mk = (id: string, company: string, role: string, extra: Partial<JobApplication> = {}): JobApplication => ({
+    id, company, role, location: 'KL', score: null, status: 'Applied', updatedAt: '2026-12-01T00:00:00.000Z', ...extra,
+  });
+  const match = (jobs: JobApplication[], from: string, company: string | null, role: string | null, subject = 'Your application') =>
+    matchJob(jobs, { isJobRelated: true, company, role, reqId: null, event: 'Interview', actionRequired: null, actionDeadline: null, summary: '' }, { from, subject, body: '' });
+
+  test('reads the company part of a domain and ignores shared ones', () => {
+    expect(senderDomain('HR <careers@mail.acme.com.my>')).toBe('acme.com.my');
+    expect(senderDomain('jobs@acme.io')).toBe('acme.io');
+    for (const from of ['x@jobstreet.com', 'x@e.linkedin.com', 'x@gmail.com', 'x@career5.successfactors.eu', 'x@hackerrankforwork.com', 'x@recruitee-email.com', 'x@hirevue-app.eu', 'no address']) {
+      expect(senderDomain(from), from).toBeNull();
+    }
+    expect(domainNamesCompany('fdmgroup', 'FDM Group Malaysia')).toBe(true);
+    expect(domainNamesCompany('nus', 'National University of Singapore (NUS)')).toBe(true);
+    expect(domainNamesCompany('data', 'Big Data Sdn Bhd')).toBe(false);
+  });
+
+  test('links differently written company names, but not another role or a tie', () => {
+    const jobs = [mk('k1', 'Konica Minolta Malaysia', 'Odoo Developer'), mk('k2', 'Konica Minolta Malaysia', 'Data Analyst'), mk('n', 'Nimbus Labs', 'Odoo Developer')];
+    const from = 'Talent <hr@konicaminolta.com>';
+    expect(match(jobs, from, 'Konica Minolta Business Solutions', 'Odoo Developer')).toMatchObject({ job: { id: 'k1' }, by: 'domain' });
+    expect(match(jobs, from, 'Konica Minolta Business Solutions', 'Sales Executive')).toBeNull();
+    expect(match(jobs, from, 'Konica Minolta Business Solutions', null)).toBeNull(); // two active roles
+    expect(match([...jobs, mk('k3', 'Konica Minolta', 'Odoo Developer')], from, 'KM Business Solutions', 'Odoo Developer')).toBeNull();
+    expect(match(jobs, 'Jobs <x@jobstreet.com>', 'Other Company', 'Odoo Developer')).toBeNull();
+  });
+
+  test('a domain learned from earlier emails helps only when no company was read, and never when two companies share it', () => {
+    const log = (id: string) => [{ id, source: 'email_ai' as const, event: 'Applied', summary: '', timestamp: '2026-12-01T00:00:00.000Z', emailDomain: 'peopleportal.io' }];
+    const a = mk('a', 'Nimbus Labs', 'QA Engineer', { activityLog: log('1') });
+    const b = mk('b', 'Orbit Labs', 'Dev Intern', { activityLog: log('2') });
+    const from = 'noreply@peopleportal.io';
+    expect(match([a], from, null, 'QA Engineer')).toMatchObject({ job: { id: 'a' }, by: 'domain' });
+    expect(match([a], from, 'Vertex Robotics', 'QA Engineer')).toBeNull();
+    expect(match([a, b], from, null, 'QA Engineer')).toBeNull();
   });
 });

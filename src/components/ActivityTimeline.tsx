@@ -1,7 +1,7 @@
-import { ArrowRight, FileSpreadsheet, Mail, PenLine, Sheet } from 'lucide-react';
+import { ArrowRight, FileSpreadsheet, Mail, PenLine, Sheet, Undo2 } from 'lucide-react';
 import { formatDateTime } from '@/lib/status';
 import type { ActivityLogEntry, ActivitySource } from '@/types/job';
-import { AutoTrackBadge, StatusBadge } from './ui';
+import { AutoTrackBadge, StatusBadge, undoBtn } from './ui';
 
 const SOURCE: Record<ActivitySource, { icon: typeof Mail; label: string }> = {
   email_ai: { icon: Mail, label: 'Email' },
@@ -11,7 +11,16 @@ const SOURCE: Record<ActivitySource, { icon: typeof Mail; label: string }> = {
 };
 
 /** Newest-first history of a job: Auto-Track emails, manual status changes and imports. */
-export default function ActivityTimeline({ entries }: { entries: ActivityLogEntry[] }) {
+export default function ActivityTimeline({
+  entries,
+  undoableId,
+  onUndo,
+}: {
+  entries: ActivityLogEntry[];
+  /** The status change that can still be undone. */
+  undoableId?: string;
+  onUndo?: () => void;
+}) {
   if (!entries.length) {
     return <p className="text-sm text-muted">No activity yet. Status changes and Auto-Track email updates will appear here.</p>;
   }
@@ -36,6 +45,11 @@ export default function ActivityTimeline({ entries }: { entries: ActivityLogEntr
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden />
                 <span className="sr-only">to</span>
                 <StatusBadge status={e.toStatus} />
+                {onUndo && e.id === undoableId && (
+                  <button type="button" className={`${undoBtn} ml-1`} onClick={onUndo} aria-label={`Undo: move back to ${e.fromStatus}`}>
+                    <Undo2 className="h-3.5 w-3.5" aria-hidden /> Undo
+                  </button>
+                )}
               </p>
             )}
             {e.emailSubject && (

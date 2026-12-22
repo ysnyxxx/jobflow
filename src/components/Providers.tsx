@@ -17,6 +17,7 @@ import {
 } from '@/lib/autoTrackService';
 import { mergeImportedJobs, type MergeResult } from '@/lib/csv';
 import { createSampleJobs } from '@/lib/mockData';
+import { undoStatusChange } from '@/lib/undoStatus';
 import type { JobApplication, JobInput, JobStatus, PendingSuggestion } from '@/types/job';
 import { ToastProvider, useToast } from './Toast';
 
@@ -66,6 +67,8 @@ interface JobsContextValue {
   addJob: (input: JobInput) => Promise<JobApplication | null>;
   updateJob: (id: string, input: JobInput) => Promise<boolean>;
   setStatus: (id: string, status: JobStatus) => Promise<boolean>;
+  /** Reverts the job's latest status change, whoever made it. */
+  undoStatus: (id: string) => Promise<boolean>;
   deleteJob: (id: string) => Promise<boolean>;
   importJobs: (rows: JobInput[]) => Promise<MergeResult | null>;
   loadSampleData: () => Promise<void>;
@@ -326,6 +329,20 @@ function JobsProvider({ children }: { children: ReactNode }) {
     [guard, mergeJobs, notify, repo],
   );
 
+  const undoStatus = useCallback(
+    async (id: string) => {
+      const current = jobsRef.current.find((j) => j.id === id);
+      const job = current && undoStatusChange(current);
+      if (!current || !job) return false;
+      const ok = await guard(async () => {
+        mergeJobs(await repo!.update([{ base: current, job }]));
+      }, 'Could not undo the change.');
+      if (ok) notify(`${current.company} moved back to ${job.status}.`);
+      return ok;
+    },
+    [guard, mergeJobs, notify, repo],
+  );
+
   const deleteJob = useCallback(
     async (id: string) => {
       const current = jobsRef.current.find((j) => j.id === id);
@@ -513,6 +530,7 @@ function JobsProvider({ children }: { children: ReactNode }) {
       addJob,
       updateJob,
       setStatus,
+      undoStatus,
       deleteJob,
       importJobs,
       loadSampleData,
@@ -540,6 +558,7 @@ function JobsProvider({ children }: { children: ReactNode }) {
       addJob,
       updateJob,
       setStatus,
+      undoStatus,
       deleteJob,
       importJobs,
       loadSampleData,

@@ -38,5 +38,6 @@ async function handle(request: Request): Promise<Response> {
     lastResult: status?.lastResult ?? null,
     lastError: status?.lastError ?? null,
     unmapped: status?.unmapped ?? [],
+    unconfirmedIssues: status?.unconfirmedIssues ?? [],
   } satisfies SheetsStatusResponse);
 }

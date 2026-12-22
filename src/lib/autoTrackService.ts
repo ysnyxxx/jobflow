@@ -10,6 +10,7 @@ import type {
   ParserKind,
   PendingSuggestion,
 } from '@/types/job';
+import { jobsAtSenderDomain, senderDomain } from './emailDomain';
 import { newId } from './ids';
 
 /*
@@ -87,7 +88,7 @@ function textContains(haystack: string, needle: string): boolean {
   return n.length >= 3 && ` ${normalize(haystack)} `.includes(` ${n} `);
 }
 
-export type MatchReason = 'reqId' | 'company+role' | 'company';
+export type MatchReason = 'reqId' | 'company+role' | 'company' | 'domain';
 
 export interface JobMatch {
   job: JobApplication;
@@ -102,6 +103,7 @@ export interface JobMatch {
  *    other employers' jobs under "jobs you might like". Two equally close roles are a tie, and a
  *    tie is left for Pending review rather than guessed.
  * 3. Company alone, when the user has exactly one active role at that company.
+ * 4. Sender domain + role, when the company name in the email matches no tracked job.
  */
 export function matchJob(jobs: JobApplication[], parsed: ParsedEmail, email: EmailInput): JobMatch | null {
   const text = `${email.from}\n${email.subject}\n${email.body}`;
@@ -117,7 +119,7 @@ export function matchJob(jobs: JobApplication[], parsed: ParsedEmail, email: Ema
   const candidates = parsed.company
     ? jobs.filter((j) => companiesMatch(j.company, parsed.company!))
     : jobs.filter((j) => textContains(text, j.company));
-  if (!candidates.length) return null;
+  if (!candidates.length) return matchByDomain(jobs, parsed, email);
 
   const role = parsed.role;
   if (role) {
@@ -138,6 +140,26 @@ export function matchJob(jobs: JobApplication[], parsed: ParsedEmail, email: Ema
   if (active.length === 1) return { job: active[0], by: 'company' };
   if (candidates.length === 1) return { job: candidates[0], by: 'company' };
   return null;
+}
+
+/**
+ * The sender's domain plus the role: "hr@konicaminolta.com" about "Odoo Developer" is the tracked
+ * Odoo Developer job at Konica Minolta. A tie, or a role that is not tracked there, is no match.
+ */
+export function matchByDomain(jobs: JobApplication[], parsed: Pick<ParsedEmail, 'company' | 'role'>, email: Pick<EmailInput, 'from' | 'subject'>): JobMatch | null {
+  const found = jobsAtSenderDomain(jobs, email.from);
+  // An email that names another company outweighs a domain known only from earlier emails or links.
+  if (!found || (found.by === 'history' && parsed.company)) return null;
+  if (parsed.role) {
+    const role = parsed.role;
+    const [best, next] = found.jobs.map((job) => ({ job, score: roleSimilarity(job.role, role) })).sort((a, b) => b.score - a.score);
+    const close = best.score >= (found.by === 'name' ? 0.5 : 0.8);
+    return close && next?.score !== best.score ? { job: best.job, by: 'domain' } : null;
+  }
+  const named = found.jobs.filter((j) => textContains(email.subject, j.role));
+  if (named.length === 1) return { job: named[0], by: 'domain' };
+  const active = found.jobs.filter((j) => j.status !== 'Rejected');
+  return active.length === 1 ? { job: active[0], by: 'domain' } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -204,7 +226,19 @@ export function applyParsedEmail(
       timestamp: now,
       emailSubject: email.subject || undefined,
       emailId: email.id,
-      ...(change ? { fromStatus: job.status, toStatus: status } : {}),
+      emailDomain: senderDomain(email.from) ?? undefined,
+      ...(change
+        ? {
+            fromStatus: job.status,
+            toStatus: status,
+            before: {
+              lastEventSummary: job.lastEventSummary,
+              actionRequired: job.actionRequired,
+              actionDeadline: job.actionDeadline,
+              lastAutoUpdatedAt: job.lastAutoUpdatedAt,
+            },
+          }
+        : {}),
     }),
   };
   return { job: updated, statusChange: change ? { from: job.status, to: status } : null };
@@ -320,7 +354,7 @@ export function planBatchAdd(
   const plan: BatchAddPlan = { toAdd: [], duplicates: [] };
   for (const s of [...suggestions].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
     const input = jobInputFromSuggestion(s);
-    const existing = findDuplicateJob(known, input);
+    const existing = findDuplicateJob(known, input) ?? matchByDomain(known, s.parsed, s.email)?.job;
     if (existing) {
       plan.duplicates.push({ suggestion: s, existing });
       continue;
@@ -358,6 +392,7 @@ export function autoFieldsFromSuggestion(s: PendingSuggestion, now: string): Aut
       timestamp: now,
       emailSubject: s.email.subject || undefined,
       emailId: s.emailId,
+      emailDomain: senderDomain(s.email.from) ?? undefined,
     }),
   };
 }
@@ -365,6 +400,6 @@ export function autoFieldsFromSuggestion(s: PendingSuggestion, now: string): Aut
 /** Picks the Auto-Track fields off a job, so a form save can keep them. */
 export function pickAutoFields(job: JobApplication | undefined): AutoTrackFields {
   if (!job) return {};
-  const { lastEventSummary, actionRequired, actionDeadline, lastAutoUpdatedAt, activityLog, sheetNotes } = job;
-  return { lastEventSummary, actionRequired, actionDeadline, lastAutoUpdatedAt, activityLog, sheetNotes };
+  const { lastEventSummary, actionRequired, actionDeadline, lastAutoUpdatedAt, activityLog, sheetNotes, sheetStatus } = job;
+  return { lastEventSummary, actionRequired, actionDeadline, lastAutoUpdatedAt, activityLog, sheetNotes, sheetStatus };
 }
