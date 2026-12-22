@@ -156,7 +156,7 @@ Connect Gmail once in the Sync Center. Every morning `vercel.json` runs `GET /ap
 
 1. refreshes the Gmail access token from the stored refresh token,
 2. lists likely recruiting emails from the last 3 days (`newer_than:3d`, promotions and social excluded), adds any queued by earlier runs, and skips message ids already in `users/{uid}/processedEmails`. Up to 40 are read per run, oldest first,
-3. drops obvious noise without an AI call (job alerts, newsletters, login codes). Subjects that mention an application or a hiring stage are always kept,
+3. drops obvious noise without an AI call (job alerts, newsletters, login codes, and Jobstreet's "new activity in jobs you applied for" digest unless it contains a result). Subjects that mention an application or a hiring stage are always kept,
 4. parses the rest in batches of 8 per Gemini request, runs `autoTrackService` against `users/{uid}/jobs`, updates matched jobs and their activity log, and puts unmatched job emails in `users/{uid}/pending` (the same *Pending review* queue as Phase 1),
 5. records each message id as processed and stores the run's result for the Sync Center, where every scanned email is counted once: updated, to review, filtered out, not job-related, already handled, queued or failed.
 

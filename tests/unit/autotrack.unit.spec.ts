@@ -381,6 +381,18 @@ test.describe('Gmail sync planning', () => {
     for (const e of createMockEmails(NOW.getTime())) expect(prefilterEmail(e), e.subject).toBeNull();
   });
 
+  test('a Jobstreet activity digest is dropped, unless it contains a result', () => {
+    const digest = { from: 'Jobstreet <noreply@e.jobstreet.com>', subject: 'Sam Lee, new activity in jobs you applied for' };
+    const body = (status: string) => `There's been recent activity in jobs you applied for on Jobstreet.\nEach employer's recruitment process is different, so you might not always hear\nfrom them.\nQA Engineer\nOrbit Labs\nReviewing applications\nWeb Developer\nNimbus Labs\n${status}\nApplied on 21 Dec`;
+    expect(prefilterEmail({ ...digest, body: body('Reviewing applications') })).toBe('digest');
+    for (const status of ['Unlikely to progress', 'Not selected', 'Shortlisted', 'Invited to interview']) expect(prefilterEmail({ ...digest, body: body(status) }), status).toBeNull();
+    // Single-job updates, and the same words from an employer, are still read.
+    for (const subject of ['Application update for Web Developer at Nimbus Labs', 'Nimbus Labs has responded to your application for Web Developer', 'Nimbus Labs has viewed your application for Web Developer', 'Your application was successfully submitted']) {
+      expect(prefilterEmail({ ...digest, subject, body: '' }), subject).toBeNull();
+    }
+    expect(prefilterEmail({ ...digest, from: 'HR <hr@orbit.example>', body: '' })).toBeNull();
+  });
+
   test('an edit from a stale tab keeps email updates saved in the meantime', () => {
     const entry = (id: string) => ({ id, source: 'manual' as const, event: 'x', summary: id, timestamp: NOW.toISOString() });
     const base: JobApplication = { ...jobs[0], status: 'Applied', notes: 'old', activityLog: [entry('a')] };
