@@ -1,10 +1,10 @@
 /*
  * Cheap first pass over Gmail results, before any Gemini call. It drops only mail that is clearly
- * not news about an application: job alerts, newsletters, login codes and activity digests. Anything
+ * not news about an application: job alerts, newsletters, login codes, activity digests and reminders. Anything
  * doubtful is kept, because a missed interview invite costs far more than one extra parse.
  */
 
-export type FilterReason = 'job-alert' | 'newsletter' | 'account' | 'digest';
+export type FilterReason = 'job-alert' | 'newsletter' | 'account' | 'digest' | 'reminder';
 
 /** A subject that mentions the user's own application or a hiring stage is never filtered. */
 const KEEP_SUBJECT =
@@ -21,15 +21,19 @@ const ACCOUNT_SUBJECT =
   /\b(?:(?:reset|forgot|change)(?: of)? (?:your )?password|password (?:reset|change[ds]?)|verification code|security code|one[- ]time (?:password|passcode|code|pin)|otp|new (?:sign|log)[- ]?in|security alert)\b/i;
 
 /** Jobstreet's list of jobs you applied for, e.g. "new activity in jobs you applied for". */
-const DIGEST_SENDER = /@(?:[\w-]+\.)*(?:jobstreet|seek|jobsdb)\.[a-z.]+/i;
+const JOBSTREET_SENDER = /@(?:[\w-]+\.)*(?:jobstreet|seek|jobsdb)\.[a-z.]+/i;
 const DIGEST_SUBJECT = /\b(?:new|recent) activity (?:in|on) (?:the )?jobs? you(?:['’]ve| have)? applied (?:for|to)\b/i;
 /** The digest normally says "Reviewing applications" for every job. With a result in it, it is parsed. */
 const RESULT_IN_DIGEST =
   /\b(?:unlikely|unsuccessful|not (?:been )?(?:selected|successful|progress\w*|proceed\w*|moving)|no longer|rejected|declined|shortlist\w*|interview\w*|assessment|offer(?:ed)?|contacted|invited|position (?:filled|closed))\b/i;
 
+/** Jobstreet's nudge about an application that was started but never submitted. */
+const UNFINISHED_SUBJECT = /\bstill accepting applications\b/i;
+
 /** Why this email can be skipped without parsing, or null when it should be parsed. */
 export function prefilterEmail({ from, subject, body = '' }: { from: string; subject: string; body?: string }): FilterReason | null {
-  if (DIGEST_SENDER.test(from) && DIGEST_SUBJECT.test(subject)) return RESULT_IN_DIGEST.test(body) ? null : 'digest';
+  if (JOBSTREET_SENDER.test(from) && UNFINISHED_SUBJECT.test(subject)) return 'reminder';
+  if (JOBSTREET_SENDER.test(from) && DIGEST_SUBJECT.test(subject)) return RESULT_IN_DIGEST.test(body) ? null : 'digest';
   if (KEEP_SUBJECT.test(subject)) return null;
   if (ACCOUNT_SUBJECT.test(subject)) return 'account';
   if (ALERT_SENDER.test(from) || ALERT_SUBJECT.test(subject)) return 'job-alert';

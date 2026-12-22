@@ -393,6 +393,14 @@ test.describe('Gmail sync planning', () => {
     expect(prefilterEmail({ ...digest, from: 'HR <hr@orbit.example>', body: '' })).toBeNull();
   });
 
+  test('Jobstreet reminders to finish an application are dropped', () => {
+    const from = 'Jobstreet <noreply@e.jobstreet.com>';
+    for (const subject of ['Orbit Labs is still accepting applications - don’t forget to submit yours.', 'Orbit Labs and 1 others are still accepting applications - don’t forget to submit yours.']) {
+      expect(prefilterEmail({ from, subject })).toBe('reminder');
+      expect(prefilterEmail({ from: 'HR <hr@orbit.example>', subject })).toBeNull();
+    }
+  });
+
   test('an edit from a stale tab keeps email updates saved in the meantime', () => {
     const entry = (id: string) => ({ id, source: 'manual' as const, event: 'x', summary: id, timestamp: NOW.toISOString() });
     const base: JobApplication = { ...jobs[0], status: 'Applied', notes: 'old', activityLog: [entry('a')] };
