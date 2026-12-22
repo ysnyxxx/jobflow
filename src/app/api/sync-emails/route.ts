@@ -5,7 +5,7 @@ import { syncAllSheets } from '@/lib/server/sheetSyncServer';
 import { missingSheetsSetup } from '@/lib/server/sheets';
 import { getAdminDb } from '@/lib/server/firebaseAdmin';
 import { missingGmailSetup, notConfiguredResponse } from '@/lib/server/gmailSetup';
-import { paths, syncUserGmail, type SyncCounts, type UserSyncResult } from '@/lib/server/gmailSync';
+import { DEFAULT_TIME_BUDGET_MS, paths, syncUserGmail, type UserSyncResult } from '@/lib/server/gmailSync';
 
 /*
  * Auto-Track Gmail sync.
@@ -16,10 +16,11 @@ import { paths, syncUserGmail, type SyncCounts, type UserSyncResult } from '@/li
  *          Syncs that user only.
  */
 
-// Up to 20 emails, each possibly a Gemini call: allow more than the default function time.
+// Several paced Gemini calls: allow more than the default function time.
 export const maxDuration = 60;
 
 export async function GET(request: Request) {
+  const started = Date.now();
   await connection(); // per-request only: never prerender this route
   const secret = process.env.CRON_SECRET?.trim();
   if (!secret) return Response.json({ ok: false, error: 'CRON_SECRET is not configured, so this endpoint is disabled.' }, { status: 503 });
@@ -48,12 +49,13 @@ export async function GET(request: Request) {
     return serverError(err, 'Could not list Gmail connections');
   }
   const results: Record<string, UserSyncResult> = {};
-  const total: SyncCounts = { checked: 0, updated: 0, pendingAdded: 0, skipped: 0, deferred: 0 };
+  const total = { checked: 0, updated: 0, pendingAdded: 0, filtered: 0, deferred: 0, failed: 0 };
   for (const doc of users.docs) {
     try {
-      const r = await syncUserGmail(db, doc.id);
+      // The Sheet sync above and earlier users already used part of this request's time.
+      const r = await syncUserGmail(db, doc.id, undefined, { timeBudgetMs: started + DEFAULT_TIME_BUDGET_MS - Date.now() });
       results[doc.id] = r;
-      if (r.ok) for (const k of Object.keys(total) as (keyof SyncCounts)[]) total[k] += r[k];
+      if (r.ok) for (const k of Object.keys(total) as (keyof typeof total)[]) total[k] += r[k] ?? 0;
     } catch (err) {
       console.error(`Gmail sync failed for ${doc.id}:`, err);
       results[doc.id] = { ok: false, error: 'Sync failed' };

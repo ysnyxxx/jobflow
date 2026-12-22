@@ -2,14 +2,54 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, CalendarClock, CheckCircle2, Link2Off, MailPlus, RefreshCw } from 'lucide-react';
-import { CALLBACK_MESSAGES, gmailApi, type GmailStatusResponse, type GmailSyncCounts } from '@/lib/gmailClient';
+import { CALLBACK_MESSAGES, gmailApi, type GmailStatusResponse } from '@/lib/gmailClient';
+import { syncSummary, type SyncCounts } from '@/lib/syncCounts';
 import { formatDateTime, timeAgo } from '@/lib/status';
 import { useJobs } from './Providers';
 import { useToast } from './Toast';
 import { Panel, btnGhost, btnPrimary } from './ui';
 
-function countsText(c: GmailSyncCounts): string {
-  return `${c.checked} checked · ${c.updated} updated · ${c.pendingAdded} new${c.deferred ? ` · ${c.deferred} left for next sync` : ''}`;
+/** Where every scanned email went, plus what is still waiting and why. */
+export function SyncReport({ counts: c }: { counts: SyncCounts }) {
+  const waiting = (c.deferred ?? 0) + (c.failed ?? 0);
+  const groups: [label: string, value: number | undefined, tone?: string][] = [
+    ['Scanned', c.checked],
+    ['Updated', c.updated],
+    ['To review', c.pendingAdded],
+    ['Filtered out', c.filtered],
+    ['Not job-related', c.ignored],
+    ['Already handled', c.known],
+    ['Queued', c.deferred, c.deferred ? 'text-accent' : undefined],
+    ['Failed', c.failed, c.failed ? 'text-danger' : undefined],
+  ];
+  return (
+    <div className="mt-3">
+      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-line bg-line sm:grid-cols-4" data-testid="gmail-result" aria-label="Last sync result">
+        {groups.map(([label, value, tone = 'text-fg']) =>
+          value === undefined ? null : (
+            <div key={label} className="flex flex-col-reverse bg-surface px-3 py-2">
+              <dt className="text-xs text-subtle">{label}</dt>
+              <dd className={`font-mono text-base tabular-nums ${tone}`}>{value}</dd>
+            </div>
+          ),
+        )}
+      </dl>
+      {waiting > 0 && (
+        <p className="mt-2 text-xs text-muted">
+          {waiting} email{waiting === 1 ? ' is' : 's are'} waiting and will be read first by the next sync. Click Sync now to continue without waiting for it.
+        </p>
+      )}
+      {c.warning && (
+        <p className="mt-2 flex items-start gap-1.5 text-xs text-danger" data-testid="gmail-warning">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span className="min-w-0 break-words">
+            {c.warning}
+            {c.rulesUsed ? ` (${c.rulesUsed} read by rules)` : ''}
+          </span>
+        </p>
+      )}
+    </div>
+  );
 }
 
 function Heading({ connected }: { connected?: boolean }) {
@@ -31,7 +71,7 @@ export function GmailSyncDemoCard() {
     <Panel aria-labelledby="gmail-h" className="p-4 sm:p-5" data-testid="gmail-card">
       <Heading />
       <p className="mt-1 max-w-2xl text-sm text-muted">
-        Not available in demo mode. Sign in with Google to connect Gmail (read-only) and let Auto-Track check your inbox every morning at 9:00 AM (MYT).
+        Not available in demo mode. Sign in with Google to connect Gmail (read-only) and let Auto-Track check your inbox every morning between 9:00 and 10:00 AM (MYT).
       </p>
     </Panel>
   );
@@ -43,7 +83,7 @@ export default function GmailSyncCard() {
   // undefined = loading, null = could not load
   const [status, setStatus] = useState<GmailStatusResponse | null | undefined>(undefined);
   const [busy, setBusy] = useState<'connect' | 'sync' | 'disconnect' | null>(null);
-  const [lastRun, setLastRun] = useState<GmailSyncCounts | null>(null);
+  const [lastRun, setLastRun] = useState<SyncCounts | null>(null);
 
   const load = useCallback(async () => {
     const token = await getIdToken();
@@ -94,7 +134,7 @@ export default function GmailSyncCard() {
         const r = await gmailApi.sync(token);
         if (r.ok) {
           setLastRun(r);
-          notify(`Gmail sync: ${countsText(r)}.`);
+          notify(`Gmail sync: ${syncSummary(r)}.`, r.failed ? 'info' : 'success');
           await refresh();
         } else {
           notify(r.error, 'error');
@@ -144,7 +184,7 @@ export default function GmailSyncCard() {
       <>
         <p className="mt-1 max-w-2xl text-sm text-muted">
           Not connected. Connect Gmail with read-only access: JobFlow can read recruiting emails from the last 3 days but can never send, change or
-          delete mail. Once connected, Auto-Track runs every morning at 9:00 AM (MYT).
+          delete mail. Once connected, Auto-Track runs every morning between 9:00 and 10:00 AM (MYT).
         </p>
         <button type="button" className={`${btnPrimary} mt-4`} onClick={() => void run('connect')} disabled={busy !== null}>
           <MailPlus className="h-4 w-4" aria-hidden /> {busy === 'connect' ? 'Opening Google…' : 'Connect Gmail'}
@@ -168,15 +208,8 @@ export default function GmailSyncCard() {
               'Never'
             )}
           </dd>
-          {shown && (
-            <>
-              <dt className="text-subtle">Result</dt>
-              <dd className="font-mono text-xs leading-5 text-fg" data-testid="gmail-result">
-                {countsText(shown)}
-              </dd>
-            </>
-          )}
         </dl>
+        {shown && <SyncReport counts={shown} />}
         {(status.needsReconnect || status.lastError) && (
           <p role="alert" className="mt-3 flex items-start gap-2 rounded-md bg-danger-soft p-3 text-sm text-danger">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
@@ -206,7 +239,7 @@ export default function GmailSyncCard() {
     <Panel aria-labelledby="gmail-h" className="p-4 sm:p-5" data-testid="gmail-card">
       <Heading connected={status?.connected} />
       {body}
-      {status?.connected && <p className="mt-3 text-xs text-subtle">Runs automatically every day at 9:00 AM (MYT).</p>}
+      {status?.connected && <p className="mt-3 text-xs text-subtle">Runs automatically every day between 9:00 and 10:00 AM (MYT).</p>}
       <span className="sr-only" aria-live="polite">
         {busy === 'sync' ? 'Syncing Gmail' : ''}
       </span>

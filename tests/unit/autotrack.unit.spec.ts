@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { cleanCompany, cleanRole, normalizeJobFields } from '../../src/lib/jobFields';
 import { cleanEmailText, htmlToText } from '../../src/lib/emailText';
-import { sanitizeParsed } from '../../src/lib/server/gemini';
+import { readBatchAnswer, sanitizeParsed } from '../../src/lib/server/gemini';
 import { emailIdFor, findDuplicateJob, jobInputFromSuggestion, matchJob, planBatchAdd, runAutoTrack, shouldChangeStatus } from '../../src/lib/autoTrackService';
 import { isBrokenJob, mergeNotes, parseSheet, planSheetSync, sheetShouldChangeStatus } from '../../src/lib/sheetSync';
 import { parseJobsCsv } from '../../src/lib/csv';
@@ -10,9 +10,12 @@ import { compareScore } from '../../src/lib/status';
 import { findDeadline, parseEmailWithRules } from '../../src/lib/emailParser';
 import { createMockEmails } from '../../src/lib/mockEmails';
 import { createSampleJobs } from '../../src/lib/mockData';
+import type { SyncCounts } from '../../src/lib/syncCounts';
 import type { JobApplication, PendingSuggestion } from '../../src/types/job';
 import { extractBody, type GmailEmail } from '../../src/lib/server/gmail';
-import { createGeminiParse, GEMINI_MIN_GAP_MS, planInboxSync, type Parse } from '../../src/lib/server/gmailSync';
+import { createGeminiParse, GEMINI_MIN_GAP_MS, inboxQueue, MAX_ATTEMPTS, parseInbox, planInboxSync, type Parse } from '../../src/lib/server/gmailSync';
+import { prefilterEmail } from '../../src/lib/emailPrefilter';
+import { mergeJobEdit } from '../../src/lib/mergeEdit';
 import { GeminiError } from '../../src/lib/server/gemini';
 
 /*
@@ -204,7 +207,10 @@ function blank() {
 
 test.describe('Gmail sync planning', () => {
   const jobs = createSampleJobs(NOW.getTime());
-  const rules: Parse = async (email) => ({ parsed: parseEmailWithRules(email, NOW), parser: 'rules' });
+  const rules: Parse = async (emails) => ({
+    outcomes: emails.map((e) => ({ kind: 'parsed', parsed: parseEmailWithRules(e, NOW), parser: 'rules' })),
+    warning: null,
+  });
   const inbox: GmailEmail[] = createMockEmails(NOW.getTime()).map((e, i) => ({
     messageId: `msg${i}`,
     subject: e.subject,
@@ -213,79 +219,174 @@ test.describe('Gmail sync planning', () => {
     receivedAt: null,
   }));
 
-  test('skips processed message ids and counts the rest', async () => {
-    const plan = await planInboxSync({ jobs, pending: [], emails: inbox, processedIds: new Set(['msg0']), parse: rules, now: NOW.toISOString() });
-    expect(plan.counts).toEqual({ checked: 5, updated: 3, pendingAdded: 1, skipped: 1, deferred: 0 });
-    expect(plan.processed.map((p) => p.messageId)).toEqual(['msg1', 'msg2', 'msg3', 'msg4']);
+  const read = (emails: GmailEmail[], failed: string[] = []) => ({ emails, failed });
+  /** Every scanned email must be in exactly one group. */
+  const total = (c: SyncCounts) => c.updated + c.pendingAdded + c.known! + c.filtered! + c.ignored! + c.deferred! + c.failed!;
+
+  test('every scanned email is accounted for', async () => {
+    const alert: GmailEmail = { ...inbox[0], messageId: 'alert', from: 'LinkedIn <jobalerts-noreply@linkedin.com>', subject: '30+ new jobs for QA Engineer' };
+    const parsed = await parseInbox(read([...inbox.slice(1), alert], ['unreadable']), rules);
+    const plan = planInboxSync({ jobs, pending: [], inbox: parsed, processedIds: new Set(), known: 1, now: NOW.toISOString() });
+    expect(plan.counts).toMatchObject({ checked: 7, updated: 3, pendingAdded: 1, known: 1, filtered: 1, ignored: 0, deferred: 0, failed: 1, rulesUsed: 4 });
+    expect(total(plan.counts)).toBe(plan.counts.checked);
+    expect(plan.counts.warning).toContain('Gmail');
+    // The filtered email is recorded as handled; the unreadable one is not.
+    expect(plan.processed.map((p) => p.messageId).sort()).toEqual(['alert', 'msg1', 'msg2', 'msg3', 'msg4']);
     expect(plan.processed.find((p) => p.messageId === 'msg1')).toMatchObject({ outcome: 'updated', jobId: 'sample-5' });
     expect(plan.result.changedJobs.every((j) => j.activityLog?.at(-1)?.emailId?.startsWith('gmail-'))).toBe(true);
   });
 
-  test('a second run with everything processed changes nothing', async () => {
-    const all = new Set(inbox.map((e) => e.messageId));
-    const plan = await planInboxSync({ jobs, pending: [], emails: inbox, processedIds: all, parse: rules });
-    expect(plan.counts).toEqual({ checked: 5, updated: 0, pendingAdded: 0, skipped: 5, deferred: 0 });
+  test('emails another sync handled meanwhile are not applied twice', async () => {
+    const parsed = await parseInbox(read(inbox), rules);
+    const plan = planInboxSync({ jobs, pending: [], inbox: parsed, processedIds: new Set(inbox.map((e) => e.messageId)) });
+    expect(plan.counts).toMatchObject({ checked: 5, updated: 0, pendingAdded: 0, known: 5 });
     expect(plan.processed).toEqual([]);
+  });
+
+  test('queued emails are read first, oldest first, even after they leave the search', () => {
+    expect(inboxQueue(['old1', 'old2', 'b'], ['c', 'b', 'a'])).toEqual(['old1', 'old2', 'a', 'b', 'c']);
   });
 
   /** A fake clock: sleep() advances time instantly and records each wait. */
   const fakeTime = () => {
-    let t = 1_000_000;
+    // Start well after any earlier test's last call.
+    let t = Date.now() + ++timeRuns * 10_000_000;
     const waits: number[] = [];
     return { clock: () => t, sleep: async (ms: number) => void (waits.push(ms), (t += ms)), waits };
   };
-  const parsedOk = (email: { subject: string; from: string; body: string }) => parseEmailWithRules(email, NOW);
+  let timeRuns = 0;
+  const answer = async (emails: { subject: string; from: string; body: string }[]) => emails.map((e) => parseEmailWithRules(e, NOW));
+  const kinds = (r: Awaited<ReturnType<Parse>>) => r.outcomes.map((o) => (o.kind === 'parsed' ? o.parser : o.kind));
 
-  test('Gemini calls are spaced under the free-tier limit', async () => {
+  test('Gemini gets several emails per call, spaced under the free-tier limit', async () => {
     const time = fakeTime();
-    const parse = createGeminiParse({ ...time, configured: () => true, gemini: async (e) => parsedOk(e) });
-    for (const e of inbox.slice(0, 3)) expect((await parse(e)).parser).toBe('gemini');
-    // The first call may run at once; each later one waits the remaining part of the 4.2 s gap.
-    expect(time.waits.slice(-2)).toEqual([GEMINI_MIN_GAP_MS, GEMINI_MIN_GAP_MS]);
+    const sizes: number[] = [];
+    const parse = createGeminiParse({ ...time, batchSize: 2, configured: () => true, gemini: async (e) => (sizes.push(e.length), answer(e)) });
+    expect(kinds(await parse(inbox))).toEqual(Array(5).fill('gemini'));
+    expect(sizes).toEqual([2, 2, 1]);
+    expect(time.waits).toEqual([GEMINI_MIN_GAP_MS, GEMINI_MIN_GAP_MS]);
   });
 
-  test('a 429 waits as long as Google asks, then retries with Gemini', async () => {
+  test('a busy Gemini is retried with exponential backoff, or as long as Google asks', async () => {
     const time = fakeTime();
     let calls = 0;
     const parse = createGeminiParse({
       ...time,
+      minGapMs: 0,
       configured: () => true,
       gemini: async (e) => {
-        if (++calls === 1) throw new GeminiError('rate limited', 429, 40_000);
-        return parsedOk(e);
+        calls++;
+        if (calls === 1) throw new GeminiError('overloaded', 503);
+        if (calls === 2) throw new GeminiError('overloaded', 503);
+        if (calls === 3) throw new GeminiError('rate limited', 429, 40_000);
+        return answer(e);
       },
     });
-    expect((await parse(inbox[0])).parser).toBe('gemini');
-    expect(time.waits).toContain(40_000);
+    expect(kinds(await parse(inbox))).toEqual(Array(5).fill('gemini'));
+    expect(time.waits).toEqual([2_000, 4_000, 40_000]);
   });
 
-  test('when Gemini stays busy past the time budget, emails are deferred, not parsed by rules or marked processed', async () => {
+  test('when Gemini stays busy, that batch failed, the rest are queued, and nothing is marked handled', async () => {
     const time = fakeTime();
+    let calls = 0;
     const parse = createGeminiParse({
       ...time,
-      deadline: time.clock() + 30_000,
+      batchSize: 2,
       configured: () => true,
       gemini: async () => {
-        throw new GeminiError('rate limited', 429, 40_000);
+        calls++;
+        throw new GeminiError('overloaded', 503);
       },
     });
-    const plan = await planInboxSync({ jobs, pending: [], emails: inbox, processedIds: new Set(), parse, now: NOW.toISOString() });
-    expect(plan.counts).toMatchObject({ checked: 5, updated: 0, pendingAdded: 0, deferred: 5 });
+    const parsed = await parseInbox(read(inbox), parse);
+    expect(calls).toBe(MAX_ATTEMPTS);
+    const plan = planInboxSync({ jobs, pending: [], inbox: parsed, processedIds: new Set(), now: NOW.toISOString() });
+    expect(plan.counts).toMatchObject({ checked: 5, updated: 0, pendingAdded: 0, failed: 2, deferred: 3, rulesUsed: 0 });
+    expect(plan.counts.warning).toContain('overloaded');
     expect(plan.processed).toEqual([]);
   });
 
-  test('a permanent Gemini failure (no credit, unknown model) falls back to rules', async () => {
+  test('no call starts without enough time to finish', async () => {
     const time = fakeTime();
+    const parse = createGeminiParse({ ...time, deadline: time.clock() + 5_000, configured: () => true, gemini: answer });
+    expect(kinds(await parse(inbox))).toEqual(Array(5).fill('deferred'));
+  });
+
+  test('an unusable answer is retried in smaller batches; only the unreadable email uses rules', async () => {
+    const time = fakeTime();
+    const bad = inbox[2].subject;
+    const parse = createGeminiParse({
+      ...time,
+      configured: () => true,
+      gemini: async (e) => {
+        if (e.some((x) => x.subject === bad)) throw new GeminiError('Gemini returned invalid JSON');
+        return answer(e);
+      },
+    });
+    const r = await parse(inbox);
+    expect(kinds(r)).toEqual(['gemini', 'gemini', 'rules', 'gemini', 'gemini']);
+    expect(r.warning).toContain('keyword rules');
+  });
+
+  test('batch answers are matched by index, never by position', () => {
+    const one = (index: unknown, company: string) => ({ index, isJobRelated: true, company, summary: 'x' });
+    const r = readBatchAnswer([one(3, 'Third Labs'), one(1, 'First Labs'), one(9, 'Nowhere'), one('2', 'Text index')], 3);
+    expect(r.map((p) => p?.company ?? null)).toEqual(['First Labs', null, 'Third Labs']);
+    // Two answers for one email are ambiguous, so it is asked again.
+    expect(readBatchAnswer([one(1, 'A Labs'), one(1, 'B Labs')], 1)).toEqual([null]);
+    expect(readBatchAnswer({ nope: true }, 2)).toEqual([null, null]);
+  });
+
+  test('a permanent Gemini failure uses rules and says so', async () => {
     for (const status of [402, 404, 400]) {
-      const parse = createGeminiParse({ ...time, configured: () => true, gemini: async () => {
+      let calls = 0;
+      const parse = createGeminiParse({ ...fakeTime(), batchSize: 2, configured: () => true, gemini: async () => {
+        calls++;
         throw new GeminiError('nope', status);
       } });
-      expect((await parse(inbox[0])).parser).toBe('rules');
+      const r = await parse(inbox);
+      expect(kinds(r)).toEqual(Array(5).fill('rules'));
+      expect(r.warning).toContain(`HTTP ${status}`);
+      expect(calls).toBe(1);
     }
-    const noKey = createGeminiParse({ ...time, configured: () => false, gemini: async () => {
+    const noKey = createGeminiParse({ ...fakeTime(), configured: () => false, gemini: async () => {
       throw new Error('must not be called');
     } });
-    expect((await noKey(inbox[0])).parser).toBe('rules');
+    expect(await noKey(inbox)).toMatchObject({ warning: null, outcomes: Array(5).fill({ parser: 'rules' }) });
+  });
+
+  test('the pre-filter drops only obvious noise', () => {
+    const drop: [string, string][] = [
+      ['LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>', 'Software Engineer: 12 opportunities'],
+      ['Jobstreet <noreply@jobstreet.com>', '15 new jobs in Kuala Lumpur'],
+      ['Jobstreet <noreply@jobstreet.com>', 'Recommended jobs for you'],
+      ['FDM Careers <no-reply@fdm.example>', 'Reset your password'],
+      ['Workday <no-reply@workday.example>', 'Your verification code is 123456'],
+      ['Tech Weekly <newsletter@tech.example>', 'Hiring trends'],
+    ];
+    for (const [from, subject] of drop) expect(prefilterEmail({ from, subject }), subject).not.toBeNull();
+    const keep: [string, string][] = [
+      ['Jobstreet <noreply@jobstreet.com>', 'Your application was successfully submitted'],
+      ['LinkedIn <jobs-noreply@linkedin.com>', 'Your application was sent to Boostorder'],
+      ['Nimbus Labs <marketing@nimbus.example>', 'Interview invitation'],
+      ['HR <hr@orbit.example>', 'QA Engineer - Orbit Labs'],
+      ['HR <hr@orbit.example>', 'Unfortunately we will not be moving forward'],
+      ['HackerRank <support@hackerrank.example>', 'Orbit Labs invited you to a coding test'],
+    ];
+    for (const [from, subject] of keep) expect(prefilterEmail({ from, subject }), subject).toBeNull();
+    for (const e of createMockEmails(NOW.getTime())) expect(prefilterEmail(e), e.subject).toBeNull();
+  });
+
+  test('an edit from a stale tab keeps email updates saved in the meantime', () => {
+    const entry = (id: string) => ({ id, source: 'manual' as const, event: 'x', summary: id, timestamp: NOW.toISOString() });
+    const base: JobApplication = { ...jobs[0], status: 'Applied', notes: 'old', activityLog: [entry('a')] };
+    const saved: JobApplication = { ...base, status: 'Interview', actionRequired: 'Pick a slot', activityLog: [entry('a'), entry('email')], updatedAt: '2026-12-20T01:00:00.000Z' };
+    const edited: JobApplication = { ...base, notes: 'new', activityLog: [entry('a'), entry('mine')], updatedAt: '2026-12-20T02:00:00.000Z' };
+    const merged = mergeJobEdit(base, edited, saved);
+    expect(merged).toMatchObject({ status: 'Interview', actionRequired: 'Pick a slot', notes: 'new', updatedAt: edited.updatedAt });
+    expect(merged.activityLog?.map((e) => e.id)).toEqual(['a', 'email', 'mine']);
+    // A field the user did change wins, and clearing a field works.
+    expect(mergeJobEdit(saved, { ...saved, status: 'On Hold', actionRequired: undefined }, saved)).toMatchObject({ status: 'On Hold', actionRequired: undefined });
   });
 
   test('extracts plain text from HTML-only emails', () => {

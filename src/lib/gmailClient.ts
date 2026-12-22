@@ -1,13 +1,6 @@
 /** Browser helpers for the Gmail Auto-Sync card. All calls carry the Firebase ID token. */
 
-export interface GmailSyncCounts {
-  checked: number;
-  updated: number;
-  pendingAdded: number;
-  skipped: number;
-  /** Left for the next sync (Gemini rate limit). Missing in results saved before this was added. */
-  deferred?: number;
-}
+import type { SyncCounts } from './syncCounts';
 
 export interface GmailStatusResponse {
   configured: boolean;
@@ -17,12 +10,12 @@ export interface GmailStatusResponse {
   email?: string;
   connectedAt?: string;
   lastSyncedAt?: string | null;
-  lastResult?: GmailSyncCounts | null;
+  lastResult?: SyncCounts | null;
   lastError?: string | null;
   needsReconnect?: boolean;
 }
 
-export type GmailSyncResponse = ({ ok: true } & GmailSyncCounts) | { ok: false; error: string; needsReconnect?: boolean; missing?: string[] };
+export type GmailSyncResponse = ({ ok: true } & SyncCounts) | { ok: false; error: string; needsReconnect?: boolean; missing?: string[] };
 
 async function call<T>(path: string, method: 'GET' | 'POST', idToken: string): Promise<T> {
   const res = await fetch(path, { method, headers: { authorization: `Bearer ${idToken}` }, cache: 'no-store' });

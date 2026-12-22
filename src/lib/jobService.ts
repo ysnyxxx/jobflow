@@ -3,16 +3,23 @@ import {
   deleteDoc,
   doc,
   getDocs,
+  runTransaction,
   setDoc,
   writeBatch,
   type Firestore,
 } from 'firebase/firestore';
 import type { JobApplication, JobInput, PendingSuggestion } from '@/types/job';
 import { newId } from './ids';
+import { mergeJobEdit } from './mergeEdit';
 import { fromUnknown, pendingFromUnknown, toFirestore } from './jobCodec';
 import { createSampleJobs } from './mockData';
 
 export { newId };
+
+export interface JobEdit {
+  base: JobApplication;
+  job: JobApplication;
+}
 
 /** Unified CRUD contract. The UI talks only to this, never to Firestore or localStorage directly. */
 export interface JobRepository {
@@ -22,6 +29,11 @@ export interface JobRepository {
   save(job: JobApplication): Promise<void>;
   /** Insert or replace many records at once (CSV import, sample data). */
   saveMany(jobs: JobApplication[]): Promise<void>;
+  /**
+   * Saves edits to existing records. Only what changed since `base` is written, on top of the
+   * newest saved version, so a sync that ran meanwhile is not overwritten. Returns what was saved.
+   */
+  update(edits: JobEdit[]): Promise<JobApplication[]>;
   remove(id: string): Promise<void>;
   /** Auto-Track emails that matched no job, waiting for review. */
   listPending(): Promise<PendingSuggestion[]>;
@@ -127,6 +139,13 @@ export function createLocalRepository(storageOverride?: Storage): JobRepository 
       for (const job of incoming) byId.set(job.id, job);
       write([...byId.values()]);
     },
+    async update(edits) {
+      const byId = new Map(read().map((j) => [j.id, j]));
+      const saved = edits.map(({ base, job }) => mergeJobEdit(base, job, byId.get(job.id) ?? null));
+      for (const job of saved) byId.set(job.id, job);
+      write([...byId.values()]);
+      return saved;
+    },
     async remove(id) {
       write(read().filter((j) => j.id !== id));
     },
@@ -175,6 +194,14 @@ export function createFirestoreRepository(db: Firestore, uid: string): JobReposi
         for (const job of jobs.slice(i, i + BATCH_LIMIT)) batch.set(doc(jobsCol, job.id), toFirestore(job));
         await batch.commit();
       }
+    },
+    async update(edits) {
+      return runTransaction(db, async (tx) => {
+        const snaps = await Promise.all(edits.map(({ job }) => tx.get(doc(jobsCol, job.id))));
+        const saved = edits.map(({ base, job }, i) => mergeJobEdit(base, job, snaps[i].exists() ? fromUnknown(job.id, snaps[i].data()) : null));
+        for (const job of saved) tx.set(doc(jobsCol, job.id), toFirestore(job));
+        return saved;
+      });
     },
     async remove(id) {
       await deleteDoc(doc(jobsCol, id));

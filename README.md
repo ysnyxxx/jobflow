@@ -151,10 +151,14 @@ Pasted email / Simulate email sync (Sync Center) ──► /api/parse-email ┤ 
 Connect Gmail once in the Sync Center. Every morning `vercel.json` runs `GET /api/sync-emails` (01:00 UTC = 9:00 AM MYT; on the Vercel Hobby plan the run can happen any time within that hour). For each connected user it:
 
 1. refreshes the Gmail access token from the stored refresh token,
-2. fetches up to 20 likely recruiting emails from the last 3 days (`newer_than:3d`, promotions and social excluded),
-3. skips message ids already in `users/{uid}/processedEmails`, so no email is applied twice,
-4. parses the rest (Gemini, or rules), runs `autoTrackService` against `users/{uid}/jobs`, updates matched jobs and their activity log, and puts unmatched job emails in `users/{uid}/pending` (the same *Pending review* queue as Phase 1),
-5. records each message id as processed and stores the run's result for the Sync Center.
+2. lists likely recruiting emails from the last 3 days (`newer_than:3d`, promotions and social excluded), adds any queued by earlier runs, and skips message ids already in `users/{uid}/processedEmails`. Up to 40 are read per run, oldest first,
+3. drops obvious noise without an AI call (job alerts, newsletters, login codes). Subjects that mention an application or a hiring stage are always kept,
+4. parses the rest in batches of 8 per Gemini request, runs `autoTrackService` against `users/{uid}/jobs`, updates matched jobs and their activity log, and puts unmatched job emails in `users/{uid}/pending` (the same *Pending review* queue as Phase 1),
+5. records each message id as processed and stores the run's result for the Sync Center, where every scanned email is counted once: updated, to review, filtered out, not job-related, already handled, queued or failed.
+
+A rate limit, overload or timeout is retried with exponential backoff (2 s, 4 s, 8 s, or longer when Google asks). Emails that still fail, or that do not fit in the 60 s limit, stay queued by id and are read first next time. Keyword rules are used only when Gemini is not configured, rejects the request or cannot read one email, and the Sync Center says so.
+
+Jobs are read and written in one Firestore transaction after parsing, and edits in the browser save only the fields that changed. A sync and an open tab therefore do not overwrite each other.
 
 *Sync now* in the Sync Center runs the same thing for the signed-in user (`POST`, Firebase ID token).
 

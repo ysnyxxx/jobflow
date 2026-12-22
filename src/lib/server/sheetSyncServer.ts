@@ -26,8 +26,6 @@ export interface SheetSyncStatus {
 
 export type SheetSyncResult = ({ ok: true; unmapped: string[] } & SheetSyncCounts) | { ok: false; error: string };
 
-const BATCH_LIMIT = 450;
-
 export async function readSheetStatus(db: Firestore, uid: string): Promise<SheetSyncStatus | null> {
   const snap = await db.doc(sheetPaths.status(uid)).get();
   return snap.exists ? (snap.data() as SheetSyncStatus) : null;
@@ -48,20 +46,19 @@ export async function syncUserSheet(db: Firestore, uid: string, email: string, v
     return fail(err instanceof SheetsError ? err.message : 'Could not read the Sheet.');
   }
 
-  const jobSnap = await db.collection(paths.jobs(uid)).get();
-  const jobs = jobSnap.docs.map((d) => fromUnknown(d.id, d.data())).filter((j): j is JobApplication => j !== null);
+  // Jobs are read and written in one transaction, so an edit made in the app meanwhile is kept.
+  const jobsCol = db.collection(paths.jobs(uid));
   const now = new Date().toISOString();
-  const plan = planSheetSync(jobs, grid, now);
+  const plan = await db.runTransaction(async (tx) => {
+    const jobs = (await tx.get(jobsCol)).docs.map((d) => fromUnknown(d.id, d.data())).filter((j): j is JobApplication => j !== null);
+    const next = planSheetSync(jobs, grid, now);
+    if (!next.missingRequired.length) for (const job of [...next.created, ...next.updated]) tx.set(jobsCol.doc(job.id), toFirestore(job));
+    return next;
+  });
   if (plan.missingRequired.length) {
     return fail(`The Sheet needs a ${plan.missingRequired.map((f) => (f === 'company' ? '"Company"' : '"Role"')).join(' and a ')} column in its header row.`);
   }
 
-  const writes = [...plan.created, ...plan.updated];
-  for (let i = 0; i < writes.length; i += BATCH_LIMIT) {
-    const batch = db.batch();
-    for (const job of writes.slice(i, i + BATCH_LIMIT)) batch.set(db.collection(paths.jobs(uid)).doc(job.id), toFirestore(job));
-    await batch.commit();
-  }
   const status: SheetSyncStatus = { lastSyncedAt: now, lastResult: plan.counts, lastError: null, unmapped: plan.unmapped };
   const batch = db.batch();
   batch.set(statusRef, toFirestore(status), { merge: true });

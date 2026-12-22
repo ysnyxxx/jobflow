@@ -244,6 +244,14 @@ function JobsProvider({ children }: { children: ReactNode }) {
     [repo, notify],
   );
 
+  const mergeJobs = useCallback((changed: JobApplication[]) => {
+    const byId = new Map(jobsRef.current.map((j) => [j.id, j]));
+    for (const j of changed) byId.set(j.id, j);
+    const next = [...byId.values()];
+    jobsRef.current = next;
+    setJobs(next);
+  }, []);
+
   const addJob = useCallback(
     async (input: JobInput) => {
       const built = buildJob(input);
@@ -283,13 +291,12 @@ function JobsProvider({ children }: { children: ReactNode }) {
           : {}),
       };
       const ok = await guard(async () => {
-        await repo!.save(job);
-        setJobs((js) => js.map((j) => (j.id === id ? job : j)));
+        mergeJobs(await repo!.update([{ base: current ?? job, job }]));
       }, 'Could not save changes.');
       if (ok) notify('Changes saved.');
       return ok;
     },
-    [guard, notify, repo],
+    [guard, mergeJobs, notify, repo],
   );
 
   const setStatus = useCallback(
@@ -311,13 +318,12 @@ function JobsProvider({ children }: { children: ReactNode }) {
         }),
       };
       const ok = await guard(async () => {
-        await repo!.save(job);
-        setJobs((js) => js.map((j) => (j.id === id ? job : j)));
+        mergeJobs(await repo!.update([{ base: current, job }]));
       }, 'Could not update the status.');
       if (ok) notify(`${current.company} moved to ${status}.`);
       return ok;
     },
-    [guard, notify, repo],
+    [guard, mergeJobs, notify, repo],
   );
 
   const deleteJob = useCallback(
@@ -337,14 +343,16 @@ function JobsProvider({ children }: { children: ReactNode }) {
     async (rows: JobInput[]) => {
       const result = mergeImportedJobs(jobsRef.current, rows);
       const ok = await guard(async () => {
-        if (result.toSave.length) await repo!.saveMany(result.toSave);
-        const byId = new Map(jobsRef.current.map((j) => [j.id, j]));
-        for (const j of result.toSave) byId.set(j.id, j);
-        setJobs([...byId.values()]);
-      }, 'Import failed. No changes were saved.');
+        const before = new Map(jobsRef.current.map((j) => [j.id, j]));
+        const edits = result.toSave.flatMap((job) => (before.has(job.id) ? [{ base: before.get(job.id)!, job }] : []));
+        const created = result.toSave.filter((job) => !before.has(job.id));
+        const saved = edits.length ? await repo!.update(edits) : [];
+        if (created.length) await repo!.saveMany(created);
+        mergeJobs([...saved, ...created]);
+      }, 'Import failed. Reload the page to see what was saved.');
       return ok ? result : null;
     },
-    [guard, repo],
+    [guard, mergeJobs, repo],
   );
 
   const loadSampleData = useCallback(async () => {
@@ -358,21 +366,14 @@ function JobsProvider({ children }: { children: ReactNode }) {
     if (ok) notify(`Loaded ${samples.length} sample applications.`);
   }, [guard, notify, repo]);
 
-  const mergeJobs = useCallback((changed: JobApplication[]) => {
-    const byId = new Map(jobsRef.current.map((j) => [j.id, j]));
-    for (const j of changed) byId.set(j.id, j);
-    const next = [...byId.values()];
-    jobsRef.current = next;
-    setJobs(next);
-  }, []);
-
   const applyAutoTrack = useCallback(
     async (items: ParsedEmailItem[]) => {
+      const before = new Map(jobsRef.current.map((j) => [j.id, j]));
       const result = runAutoTrack(jobsRef.current, pendingRef.current, items);
       const ok = await guard(async () => {
-        if (result.changedJobs.length) await repo!.saveMany(result.changedJobs);
+        const saved = result.changedJobs.length ? await repo!.update(result.changedJobs.map((job) => ({ base: before.get(job.id)!, job }))) : [];
         if (result.newPending.length) await repo!.savePending(result.newPending);
-        mergeJobs(result.changedJobs);
+        mergeJobs(saved);
         if (result.newPending.length) setPending((ps) => [...ps, ...result.newPending]);
       }, 'Auto-Track could not save the updates.');
       return ok ? result : null;
@@ -436,9 +437,9 @@ function JobsProvider({ children }: { children: ReactNode }) {
       if (!s || !target) return false;
       const { job } = applyParsedEmail(target, s.parsed, { ...s.email, body: '', id: s.emailId });
       const ok = await guard(async () => {
-        await repo!.save(job);
+        const saved = await repo!.update([{ base: target, job }]);
         await repo!.removePending(pendingId);
-        mergeJobs([job]);
+        mergeJobs(saved);
         setPending((ps) => ps.filter((p) => p.id !== pendingId));
       }, 'Could not link the email.');
       if (ok) notify(`Linked to ${job.role} at ${job.company}.`);
@@ -488,8 +489,7 @@ function JobsProvider({ children }: { children: ReactNode }) {
         activityLog: appendLog(current, { source: 'manual', event: 'Action done', summary: `Marked done: ${current.actionRequired}`, timestamp: now }),
       };
       const ok = await guard(async () => {
-        await repo!.save(job);
-        mergeJobs([job]);
+        mergeJobs(await repo!.update([{ base: current, job }]));
       }, 'Could not update the action.');
       if (ok) notify('Action marked as done.');
       return ok;

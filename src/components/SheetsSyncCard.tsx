@@ -179,7 +179,7 @@ export default function SheetsSyncCard() {
           </button>
         </div>
         <p className="mt-3 text-xs text-subtle">
-          {synced ? 'Also runs every day at 9:00 AM (MYT), before Gmail.' : 'After the first sync it also runs every day at 9:00 AM (MYT), before Gmail.'}
+          {synced ? 'Also runs' : 'After the first sync it also runs'} every day between 9:00 and 10:00 AM (MYT), before Gmail.
         </p>
       </>
     );
