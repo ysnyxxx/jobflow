@@ -9,6 +9,7 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import type { JobApplication, JobInput, PendingSuggestion } from '@/types/job';
+import { normalizeDay, normalizeWhen } from './dates';
 import { newId } from './ids';
 import { mergeJobEdit } from './mergeEdit';
 import { fromUnknown, pendingFromUnknown, toFirestore } from './jobCodec';
@@ -77,6 +78,12 @@ export function normalizeInput(input: JobInput): JobInput {
   if (reqId) result.reqId = reqId;
   if (url) result.url = url;
   if (notes) result.notes = notes;
+  const appliedAt = normalizeDay(input.appliedAt);
+  const interviewAt = normalizeWhen(input.interviewAt);
+  const category = opt(input.category);
+  if (appliedAt) result.appliedAt = appliedAt;
+  if (interviewAt) result.interviewAt = interviewAt;
+  if (category) result.category = category;
   return result;
 }
 

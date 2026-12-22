@@ -715,7 +715,7 @@ test.describe('Sheet column check', () => {
 
   test('a renamed column is reported as missing and unknown, and asked about once', () => {
     const issues = issuesOf(['Company', 'Role', 'Location', 'Fit %', 'Status', 'Notes']);
-    expect(issues).toEqual(['missing:score', 'missing:url', 'missing:reqId', 'unknown:Fit %']);
+    expect(issues).toEqual(['missing:score', 'missing:url', 'missing:reqId', 'missing:appliedAt', 'missing:category', 'unknown:Fit %']);
     expect(checkColumns(issues, []).unconfirmed).toEqual(issues);
 
     const { accepted, unconfirmed } = checkColumns(issues, [], issues);

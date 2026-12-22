@@ -1,14 +1,18 @@
 'use client';
 
 import Link from 'next/link';
-import { Hash, MapPin, Pencil } from 'lucide-react';
+import { CalendarClock, Clock, Hash, MapPin, Pencil } from 'lucide-react';
 import { JOB_STATUSES, type JobApplication, type JobStatus } from '@/types/job';
+import { formatWhen } from '@/lib/dates';
+import { followUpFor, followUpLabel, upcomingInterviews } from '@/lib/followUps';
 import { formatDate } from '@/lib/status';
 import { ScoreBadge } from './ui';
 import { useJobs } from './Providers';
 
 export default function JobCard({ job, onEdit }: { job: JobApplication; onEdit: (job: JobApplication) => void }) {
   const { setStatus } = useJobs();
+  const followUp = followUpFor(job);
+  const interview = upcomingInterviews([job])[0]?.when;
 
   return (
     <article
@@ -41,6 +45,17 @@ export default function JobCard({ job, onEdit }: { job: JobApplication; onEdit: 
           </span>
         )}
       </div>
+
+      {interview && (
+        <p className="mt-2 flex items-center gap-1 text-xs font-medium text-accent">
+          <CalendarClock className="h-3.5 w-3.5" aria-hidden /> Interview {formatWhen(interview)}
+        </p>
+      )}
+      {followUp && (
+        <p className={`mt-2 flex items-center gap-1 text-xs font-medium ${followUp.overdue ? 'text-danger' : 'text-muted'}`} data-testid="follow-up-flag">
+          <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden /> {followUpLabel(followUp)}
+        </p>
+      )}
 
       <div className="mt-3 flex items-center gap-2">
         <label className="sr-only" htmlFor={`status-${job.id}`}>

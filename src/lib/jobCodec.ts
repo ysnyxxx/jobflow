@@ -40,6 +40,7 @@ function beforeFromUnknown(value: unknown): ActivityLogEntry['before'] {
     actionRequired: str(b.actionRequired),
     actionDeadline: str(b.actionDeadline),
     lastAutoUpdatedAt: str(b.lastAutoUpdatedAt),
+    interviewAt: str(b.interviewAt),
   };
 }
 
@@ -59,6 +60,7 @@ function logFromUnknown(value: unknown): ActivityLogEntry[] | undefined {
         timestamp: r.timestamp,
         emailSubject: str(r.emailSubject),
         emailId: str(r.emailId),
+        emailDate: str(r.emailDate),
         fromStatus: isJobStatus(r.fromStatus) ? r.fromStatus : undefined,
         toStatus: isJobStatus(r.toStatus) ? r.toStatus : undefined,
         emailDomain: str(r.emailDomain),
@@ -82,6 +84,9 @@ export function fromUnknown(id: string, data: Record<string, unknown>): JobAppli
     reqId: typeof data.reqId === 'string' ? data.reqId : undefined,
     url: typeof data.url === 'string' ? data.url : undefined,
     notes: typeof data.notes === 'string' ? data.notes : undefined,
+    appliedAt: str(data.appliedAt),
+    interviewAt: str(data.interviewAt),
+    category: str(data.category),
     updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date(0).toISOString(),
     lastEventSummary: str(data.lastEventSummary),
     actionRequired: str(data.actionRequired),
@@ -90,6 +95,7 @@ export function fromUnknown(id: string, data: Record<string, unknown>): JobAppli
     activityLog: logFromUnknown(data.activityLog),
     sheetNotes: str(data.sheetNotes),
     sheetStatus: isJobStatus(data.sheetStatus) ? data.sheetStatus : undefined,
+    followedUpAt: str(data.followedUpAt),
   };
 }
 
@@ -107,12 +113,13 @@ export function pendingFromUnknown(id: string, data: Record<string, unknown>): P
     event: isEmailEvent(parsed.event) ? parsed.event : null,
     actionRequired: nullableStr(parsed.actionRequired),
     actionDeadline: nullableStr(parsed.actionDeadline),
+    interviewAt: nullableStr(parsed.interviewAt),
     summary: typeof parsed.summary === 'string' ? parsed.summary : '',
   };
   return {
     id,
     emailId: data.emailId,
-    email: { subject: String(email.subject ?? ''), from: String(email.from ?? '') },
+    email: { subject: String(email.subject ?? ''), from: String(email.from ?? ''), receivedAt: str(email.receivedAt) },
     parsed: p,
     parser: data.parser === 'gemini' ? 'gemini' : 'rules',
     createdAt: typeof data.createdAt === 'string' ? data.createdAt : new Date(0).toISOString(),

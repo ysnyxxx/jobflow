@@ -28,6 +28,11 @@ export interface JobApplication extends AutoTrackFields {
   status: JobStatus;
   url?: string;
   notes?: string;
+  appliedAt?: string; // YYYY-MM-DD
+  /** Interview day, with the time when known: YYYY-MM-DD or YYYY-MM-DDTHH:mm. */
+  interviewAt?: string;
+  /** The Sheet's Category, e.g. "QA / Test Automation". */
+  category?: string;
   updatedAt: string; // ISO timestamp
 }
 
@@ -60,6 +65,8 @@ export interface ActivityLogEntry {
   summary: string;
   timestamp: string; // ISO timestamp
   emailSubject?: string;
+  /** When the email arrived; `timestamp` is when it was synced. */
+  emailDate?: string;
   /** Stable id of the email that produced this entry, used to skip duplicates. */
   emailId?: string;
   fromStatus?: JobStatus;
@@ -67,7 +74,7 @@ export interface ActivityLogEntry {
   /** The sender's company domain, used to match later emails. */
   emailDomain?: string;
   /** What an email's status change replaced, so undo can bring it back. */
-  before?: Pick<AutoTrackFields, 'lastEventSummary' | 'actionRequired' | 'actionDeadline' | 'lastAutoUpdatedAt'>;
+  before?: Pick<JobApplication, 'lastEventSummary' | 'actionRequired' | 'actionDeadline' | 'lastAutoUpdatedAt' | 'interviewAt'>;
   /** This entry is the undo of a status change. */
   undo?: boolean;
 }
@@ -83,12 +90,15 @@ export interface AutoTrackFields {
   sheetNotes?: string;
   /** The row's status at the last sync. A Sheet status is applied only when it changes. Set = this job is in the Sheet. */
   sheetStatus?: JobStatus;
+  /** Day of the last follow-up email the user sent, YYYY-MM-DD. */
+  followedUpAt?: string;
 }
 
 export interface EmailInput {
   subject: string;
   from: string;
   body: string;
+  receivedAt?: string | null; // ISO timestamp
 }
 
 /** Structured result of parsing one email, from Gemini or the rule-based fallback. */
@@ -100,6 +110,8 @@ export interface ParsedEmail {
   event: EmailEvent | null;
   actionRequired: string | null;
   actionDeadline: string | null; // YYYY-MM-DD
+  /** Date of a live interview, with the time when stated. */
+  interviewAt?: string | null;
   summary: string;
 }
 
@@ -109,7 +121,7 @@ export type ParserKind = 'gemini' | 'rules';
 export interface PendingSuggestion {
   id: string;
   emailId: string;
-  email: { subject: string; from: string };
+  email: { subject: string; from: string; receivedAt?: string };
   parsed: ParsedEmail;
   parser: ParserKind;
   createdAt: string; // ISO timestamp

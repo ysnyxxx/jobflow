@@ -134,7 +134,7 @@ export default function SheetsSyncCard() {
     body = (
       <>
         <p className="mt-1 max-w-2xl text-sm text-muted">
-          The Sheet decides which jobs exist and their score, location, link and Req ID. Status can move forward from the Sheet, Gmail or you, and a
+          The Sheet decides which jobs exist and their score, location, link, Req ID, category and application date. Status can move forward from the Sheet, Gmail or you, and a
           change you undo stays undone until the Sheet&apos;s status changes. Notes from both sides are kept. Nothing in JobFlow is deleted.
         </p>
         <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">

@@ -10,6 +10,7 @@ import type {
   ParserKind,
   PendingSuggestion,
 } from '@/types/job';
+import { dayOf } from './dates';
 import { jobsAtSenderDomain, senderDomain } from './emailDomain';
 import { newId } from './ids';
 
@@ -215,6 +216,9 @@ export function applyParsedEmail(
     ...job,
     status,
     lastEventSummary: parsed.summary,
+    // The confirmation's date stands in for a missing application date.
+    appliedAt: job.appliedAt ?? (parsed.event === 'Applied' ? (dayOf(email.receivedAt ?? now) ?? undefined) : undefined),
+    interviewAt: parsed.interviewAt ?? job.interviewAt,
     actionRequired,
     actionDeadline,
     lastAutoUpdatedAt: now,
@@ -226,6 +230,7 @@ export function applyParsedEmail(
       timestamp: now,
       emailSubject: email.subject || undefined,
       emailId: email.id,
+      emailDate: email.receivedAt ?? undefined,
       emailDomain: senderDomain(email.from) ?? undefined,
       ...(change
         ? {
@@ -236,6 +241,7 @@ export function applyParsedEmail(
               actionRequired: job.actionRequired,
               actionDeadline: job.actionDeadline,
               lastAutoUpdatedAt: job.lastAutoUpdatedAt,
+              interviewAt: job.interviewAt,
             },
           }
         : {}),
@@ -311,7 +317,7 @@ export function runAutoTrack(
     const suggestion: PendingSuggestion = {
       id: newId(),
       emailId: email.id,
-      email: { subject: email.subject, from: email.from },
+      email: { subject: email.subject, from: email.from, receivedAt: email.receivedAt ?? undefined },
       parsed,
       parser: item.parser,
       createdAt: now,
@@ -376,6 +382,8 @@ export function jobInputFromSuggestion(s: PendingSuggestion): JobInput {
     score: null,
     status: s.parsed.event ?? 'Applied',
     notes: `Added by Auto-Track from "${s.email.subject}".`,
+    appliedAt: (s.parsed.event ?? 'Applied') === 'Applied' ? (dayOf(s.email.receivedAt ?? s.createdAt) ?? undefined) : undefined,
+    interviewAt: s.parsed.interviewAt ?? undefined,
   };
 }
 
@@ -392,6 +400,7 @@ export function autoFieldsFromSuggestion(s: PendingSuggestion, now: string): Aut
       timestamp: now,
       emailSubject: s.email.subject || undefined,
       emailId: s.emailId,
+      emailDate: s.email.receivedAt,
       emailDomain: senderDomain(s.email.from) ?? undefined,
     }),
   };
@@ -400,6 +409,6 @@ export function autoFieldsFromSuggestion(s: PendingSuggestion, now: string): Aut
 /** Picks the Auto-Track fields off a job, so a form save can keep them. */
 export function pickAutoFields(job: JobApplication | undefined): AutoTrackFields {
   if (!job) return {};
-  const { lastEventSummary, actionRequired, actionDeadline, lastAutoUpdatedAt, activityLog, sheetNotes, sheetStatus } = job;
-  return { lastEventSummary, actionRequired, actionDeadline, lastAutoUpdatedAt, activityLog, sheetNotes, sheetStatus };
+  const { lastEventSummary, actionRequired, actionDeadline, lastAutoUpdatedAt, activityLog, sheetNotes, sheetStatus, followedUpAt } = job;
+  return { lastEventSummary, actionRequired, actionDeadline, lastAutoUpdatedAt, activityLog, sheetNotes, sheetStatus, followedUpAt };
 }

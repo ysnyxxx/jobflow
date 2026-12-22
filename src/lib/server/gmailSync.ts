@@ -190,7 +190,7 @@ export async function parseInbox({ emails, failed: unread }: Pick<FetchedEmails,
     if (prefilterEmail(e)) inbox.filtered.push(e.messageId);
     else relevant.push(e);
   }
-  const inputs = relevant.map((e) => ({ id: `${EMAIL_ID_PREFIX}${e.messageId}`, subject: e.subject, from: e.from, body: e.body }));
+  const inputs = relevant.map((e) => ({ id: `${EMAIL_ID_PREFIX}${e.messageId}`, subject: e.subject, from: e.from, body: e.body, receivedAt: e.receivedAt }));
   const { outcomes, warning } = inputs.length ? await parse(inputs) : { outcomes: [], warning: null };
   outcomes.forEach((o, i) => {
     if (o.kind === 'parsed') {

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { ArrowRight, Plus } from 'lucide-react';
 import CsvToolbar from '@/components/CsvToolbar';
+import ReplyRates from '@/components/ReplyRates';
 import DailyDigest from '@/components/DailyDigest';
 import JobModal from '@/components/JobModal';
 import LoadError from '@/components/LoadError';
@@ -114,6 +115,7 @@ export default function DashboardPage() {
               </div>
             </section>
           </div>
+          <ReplyRates jobs={jobs} />
         </>
       )}
 

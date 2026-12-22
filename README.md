@@ -14,6 +14,8 @@ See [DESIGN.md](DESIGN.md) for the design system: tokens, rationale, accessibili
 ## Features
 
 - **Dashboard (`/`)**: KPI cards (Total Tracked, Applied / Active, Assessments & Interviews, Average Match Score), an interactive status bar chart (click a bar to open that column on the board), and a *Top Priority Roles* table sorted by score.
+- **Follow-ups**: upcoming interviews are pinned at the top of the Daily Digest, followed by applications with no reply for 7 days (overdue at 14) and interviews with no feedback for 5. **Draft email** writes a follow-up or interview confirmation to edit and copy; JobFlow never sends email. **Followed up** restarts the count.
+- **Reply rates**: reply rate, interview rate and average days to the first reply, by role type or by channel. Counts are shown next to each rate because small groups change quickly. Automatic confirmations do not count as replies.
 - **Kanban board (`/board`)**: seven status columns, a status dropdown on every card (works on touch and keyboard, no drag-only UX), search by company / role / Req ID, multi-select status filter chips (kept in the URL), and sorting by *Score High–Low* or *Recently Updated*.
 - **Add / edit / delete**: accessible modal form (native `<dialog>`: focus trap, Esc to close) with inline validation. The detail page (`/jobs/[id]`) edits every field, including long notes, and asks for confirmation before deleting.
 - **CSV import & export**: export to `jobflow-export.csv`. Import maps common headers (`Company`, `Role`/`Position`, `Location`, `Score`, `Current Status`/`Status`, `Req ID`, `Notes`, `URL`/`Link`) and **upserts**: rows match existing records by Req ID, or by Company + Role when there is no Req ID. Matches are updated and the rest are added. A summary toast reports added / updated / unchanged / skipped. Try [`public/sample-import.csv`](public/sample-import.csv).
@@ -185,7 +187,7 @@ Setup:
 
 ## Google Sheets sync
 
-Keep your job list in a Google Sheet and JobFlow follows it, so there is no CSV export and import. The Sheet is the source of truth for **which jobs exist** and their **score, location, link, Req ID and notes**; Gmail Auto-Track keeps the **status** current and never touches the score.
+Keep your job list in a Google Sheet and JobFlow follows it, so there is no CSV export and import. The Sheet is the source of truth for **which jobs exist** and their **score, location, link, Req ID, category, application date and notes**; Gmail Auto-Track keeps the **status** current and never touches the score.
 
 ```
 Google Sheet ──► "Sync Sheets now" (/sync) or daily cron, before Gmail ──► /api/sync-sheets
@@ -195,7 +197,7 @@ Google Sheet ──► "Sync Sheets now" (/sync) or daily cron, before Gmail ─
 
 How rows are applied:
 
-- **Columns** are matched by header name, case-insensitive: *Company*, *Role* (or Position, Job Title), *Location*, *Score* (or Match Score), *Status* (or Current Status, Stage), *Req ID* (or Job ID), *URL* (or Link) and *Notes*. Company and Role are required. If another column is missing or not recognised (for example after a rename), **Sync Sheets now** lists it and asks before syncing; you confirm each problem once. The daily sync cannot ask, so it runs and shows a warning in the Sync Center. If the Status column is missing, it adds no new rows until you confirm, because it could not tell which rows are marked *Skip*.
+- **Columns** are matched by header name, case-insensitive: *Company*, *Role* (or Position, Job Title), *Location*, *Score* (or Match Score), *Status* (or Current Status, Stage), *Req ID* (or Job ID), *URL* (or Link), *Notes*, *Application Date* and *Category*. Company and Role are required. If another column is missing or not recognised (for example after a rename), **Sync Sheets now** lists it and asks before syncing; you confirm each problem once. The daily sync cannot ask, so it runs and shows a warning in the Sync Center. If the Status column is missing, it adds no new rows until you confirm, because it could not tell which rows are marked *Skip*.
 - **New rows** become jobs with exactly the Sheet's values. A blank Score stays **unscored** (shown as —), never a made-up 3.
 - **Existing jobs** (same Req ID, or same company with nearly the same role) take the Sheet's score, location, link and Req ID. A blank cell keeps what JobFlow has.
 - **Who owns what**: the Sheet owns score, location, link and Req ID, so change those in the Sheet. Status is shared by the Sheet, Gmail and you. JobFlow never writes to the Sheet.
@@ -238,6 +240,7 @@ Each E2E test runs in a fresh browser context, starting from the seeded sample d
 4. **Simulate email sync**: four cards move to the right columns, the Daily Digest lists the new action with its deadline, *Mark done* clears it, and a second run reports everything as already synced.
 5. **Activity log & Pending review**: the updated job's timeline shows the email and the status change; the unmatched email survives a reload and becomes a new job in one click.
 6. **Paste an email**: the preview shows the parsed fields, the matched job and the status change before anything is saved; applying it updates the job.
+7. **Follow-ups and reply rates**: interviews are pinned, marking a follow-up clears the reminder, a draft can be copied, and rates switch between role type and channel.
 
 Unit tests in `tests/unit` cover the rule-based parser (events, company, role, Req ID, deadline formats), forward-only status rules, matching order, duplicate detection, Gmail sync planning (processed message ids are skipped) and HTML email text extraction. API tests in `tests/api` check that the cron, sync and Gmail routes refuse unauthenticated calls.
 

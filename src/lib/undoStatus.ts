@@ -24,9 +24,11 @@ export function undoStatusChange(job: JobApplication, now: string = new Date().t
           actionRequired: entry.before?.actionRequired,
           actionDeadline: entry.before?.actionDeadline,
           lastAutoUpdatedAt: entry.before?.lastAutoUpdatedAt,
+          interviewAt: entry.before ? entry.before.interviewAt : job.interviewAt,
         }
       : {}),
     status: entry.fromStatus!,
+    appliedAt: entry.fromStatus === 'To Apply' ? undefined : job.appliedAt,
     // Changes made before JobFlow started remembering the Sheet's status.
     sheetStatus: job.sheetStatus ?? (entry.source === 'sheet' ? entry.toStatus : undefined),
     updatedAt: now,

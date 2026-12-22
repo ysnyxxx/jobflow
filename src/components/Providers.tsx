@@ -15,6 +15,7 @@ import {
   type AutoTrackResult,
   type ParsedEmailItem,
 } from '@/lib/autoTrackService';
+import { dayOf } from '@/lib/dates';
 import { mergeImportedJobs, type MergeResult } from '@/lib/csv';
 import { createSampleJobs } from '@/lib/mockData';
 import { undoStatusChange } from '@/lib/undoStatus';
@@ -22,6 +23,12 @@ import type { JobApplication, JobInput, JobStatus, PendingSuggestion } from '@/t
 import { ToastProvider, useToast } from './Toast';
 
 const DEMO_FLAG_KEY = 'jobflow:demo-mode';
+
+/** A job that just became Applied was applied to today, unless a date is known. */
+function stampApplied(job: JobApplication, previous?: JobStatus): JobApplication {
+  if (job.appliedAt || job.status !== 'Applied' || (previous && previous !== 'To Apply')) return job;
+  return { ...job, appliedAt: dayOf(new Date()) ?? undefined };
+}
 
 export type SessionState = 'loading' | 'signed-out' | 'ready';
 
@@ -84,6 +91,8 @@ interface JobsContextValue {
   addPendingAsJobs: (pendingIds: string[]) => Promise<{ added: number; skipped: number } | null>;
   dismissPendingMany: (pendingIds: string[]) => Promise<number | null>;
   clearAction: (jobId: string) => Promise<boolean>;
+  /** Records that the user sent a follow-up today, which restarts the reminder. */
+  markFollowedUp: (jobId: string) => Promise<boolean>;
 }
 
 const JobsContext = createContext<JobsContextValue | null>(null);
@@ -257,7 +266,7 @@ function JobsProvider({ children }: { children: ReactNode }) {
 
   const addJob = useCallback(
     async (input: JobInput) => {
-      const built = buildJob(input);
+      const built = stampApplied(buildJob(input));
       const job: JobApplication = {
         ...built,
         activityLog: appendLog({}, { source: 'manual', event: 'Created', summary: `Added as ${built.status}`, timestamp: built.updatedAt }),
@@ -275,8 +284,9 @@ function JobsProvider({ children }: { children: ReactNode }) {
   const updateJob = useCallback(
     async (id: string, input: JobInput) => {
       const current = jobsRef.current.find((j) => j.id === id);
-      const built = buildJob(input, id);
-      const statusChanged = current !== undefined && current.status !== built.status;
+      const typed = buildJob(input, id);
+      const statusChanged = current !== undefined && current.status !== typed.status;
+      const built = statusChanged ? stampApplied(typed, current.status) : typed;
       const job: JobApplication = {
         ...pickAutoFields(current),
         ...built,
@@ -308,8 +318,7 @@ function JobsProvider({ children }: { children: ReactNode }) {
       if (!current || current.status === status) return false;
       const now = new Date().toISOString();
       const job: JobApplication = {
-        ...current,
-        status,
+        ...stampApplied({ ...current, status }, current.status),
         updatedAt: now,
         activityLog: appendLog(current, {
           source: 'manual',
@@ -514,6 +523,26 @@ function JobsProvider({ children }: { children: ReactNode }) {
     [guard, mergeJobs, notify, repo],
   );
 
+  const markFollowedUp = useCallback(
+    async (jobId: string) => {
+      const current = jobsRef.current.find((j) => j.id === jobId);
+      if (!current) return false;
+      const now = new Date().toISOString();
+      const job: JobApplication = {
+        ...current,
+        followedUpAt: dayOf(now) ?? undefined,
+        updatedAt: now,
+        activityLog: appendLog(current, { source: 'manual', event: 'Followed up', summary: 'Sent a follow-up email', timestamp: now }),
+      };
+      const ok = await guard(async () => {
+        mergeJobs(await repo!.update([{ base: current, job }]));
+      }, 'Could not save the follow-up.');
+      if (ok) notify(`Follow-up to ${current.company} recorded.`);
+      return ok;
+    },
+    [guard, mergeJobs, notify, repo],
+  );
+
   const value = useMemo<JobsContextValue>(
     () => ({
       state,
@@ -543,6 +572,7 @@ function JobsProvider({ children }: { children: ReactNode }) {
       addPendingAsJobs,
       dismissPendingMany,
       clearAction,
+      markFollowedUp,
     }),
     [
       state,
@@ -571,6 +601,7 @@ function JobsProvider({ children }: { children: ReactNode }) {
       addPendingAsJobs,
       dismissPendingMany,
       clearAction,
+      markFollowedUp,
     ],
   );
 

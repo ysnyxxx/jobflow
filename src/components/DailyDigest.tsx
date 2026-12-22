@@ -5,6 +5,7 @@ import { AlarmClock, ArrowRight, Check, Inbox, Sparkles, Undo2 } from 'lucide-re
 import { deadlineInfo, timeAgo } from '@/lib/status';
 import { undoableChange } from '@/lib/undoStatus';
 import type { JobApplication } from '@/types/job';
+import { FollowUpList, UpcomingInterviews } from './FollowUps';
 import { useJobs } from './Providers';
 import { AutoTrackBadge, StatusBadge, undoBtn } from './ui';
 
@@ -41,7 +42,7 @@ export default function DailyDigest({ jobs }: { jobs: JobApplication[] }) {
           <h2 id="digest-h" className="font-display text-lg font-semibold">
             Daily Digest &amp; Action Required
           </h2>
-          <p className="text-xs text-subtle">To-dos from your emails, and what Auto-Track changed in the last 72 hours.</p>
+          <p className="text-xs text-subtle">Interviews and follow-ups, to-dos from your emails, and what Auto-Track changed in the last 72 hours.</p>
         </div>
         <Link href="/sync" className="inline-flex items-center gap-1 self-start rounded text-sm font-medium text-accent hover:underline focus-ring sm:self-auto">
           Sync Center <ArrowRight className="h-4 w-4" aria-hidden />
@@ -57,6 +58,9 @@ export default function DailyDigest({ jobs }: { jobs: JobApplication[] }) {
           {pending.length} email{pending.length === 1 ? '' : 's'} waiting for review in the Sync Center
         </Link>
       )}
+
+      <UpcomingInterviews jobs={jobs} />
+      <FollowUpList jobs={jobs} />
 
       <div className="grid gap-px border-t border-line bg-line lg:grid-cols-2">
         <div className="bg-surface p-4 sm:p-5">

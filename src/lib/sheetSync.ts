@@ -7,7 +7,7 @@ import { buildJob, normalizeInput, normalizeScore } from './jobService';
 
 /*
  * Google Sheets → JobFlow. The Sheet is the source of truth for which jobs exist and their score,
- * location, link, Req ID and notes. Status only moves forward, and only when the Sheet's status
+ * location, link, Req ID, dates, category and notes. Status only moves forward, and only when the Sheet's status
  * changed since the last sync: a Sheet that still says "Applied" never undoes an Interview that
  * Gmail Auto-Track recorded, nor re-applies a status the user undid. Nothing is ever deleted.
  * Pure functions, so the server route and the unit tests share them.
@@ -75,6 +75,9 @@ export function parseSheet(values: string[][]): ParsedSheet {
         reqId: get('reqId'),
         url: get('url'),
         notes: get('notes'),
+        appliedAt: get('appliedAt'),
+        interviewAt: get('interviewAt'),
+        category: get('category'),
       }),
       has: { score: score !== null, status: Boolean(status), location: Boolean(location), notes: col.notes >= 0 },
     });
@@ -176,6 +179,12 @@ function applyRow(job: JobApplication, { input, has }: SheetRow, now: string): J
   if (has.location) set('location', input.location, 'location');
   set('url', input.url, 'link');
   set('reqId', input.reqId, 'Req ID');
+  set('interviewAt', input.interviewAt, 'interview date');
+  // Filling in a first application date, or a category, is not worth an activity entry on every job.
+  if (job.appliedAt) set('appliedAt', input.appliedAt, 'application date');
+  const quiet = next.appliedAt !== (input.appliedAt ?? next.appliedAt) || next.category !== (input.category ?? next.category);
+  next.appliedAt = input.appliedAt ?? next.appliedAt;
+  next.category = input.category ?? next.category;
   // Without a Notes column (renamed or removed), the notes from the last sync are kept.
   if (has.notes) {
     const notes = mergeNotes(job.notes, job.sheetNotes, input.notes);
@@ -192,7 +201,7 @@ function applyRow(job: JobApplication, { input, has }: SheetRow, now: string): J
 
   if (!changed.length && !statusChanged) {
     // Remember the Sheet's notes and status even when nothing visible changed.
-    return next.sheetNotes !== job.sheetNotes || next.sheetStatus !== job.sheetStatus ? next : null;
+    return quiet || next.sheetNotes !== job.sheetNotes || next.sheetStatus !== job.sheetStatus ? next : null;
   }
   next.updatedAt = now;
   const parts = [...(statusChanged ? [`status ${job.status} → ${input.status}`] : []), ...changed];

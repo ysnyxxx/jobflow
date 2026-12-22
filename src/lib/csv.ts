@@ -4,7 +4,7 @@ import { buildJob, normalizeInput, normalizeScore } from './jobService';
 import { appendLog, pickAutoFields } from './autoTrackService';
 
 /** Column headers used for export. Import accepts these plus common aliases. */
-export const CSV_HEADERS = ['Company', 'Role', 'Req ID', 'Location', 'Score', 'Current Status', 'URL', 'Notes', 'Updated At'] as const;
+export const CSV_HEADERS = ['Company', 'Role', 'Req ID', 'Location', 'Score', 'Current Status', 'URL', 'Notes', 'Application Date', 'Interview Date', 'Category', 'Updated At'] as const;
 
 /** Header names accepted for each field, in CSV import and Google Sheets sync. */
 export const COLUMN_ALIASES: Record<keyof JobInput, string[]> = {
@@ -16,6 +16,9 @@ export const COLUMN_ALIASES: Record<keyof JobInput, string[]> = {
   status: ['current status', 'status', 'stage', 'application status'],
   url: ['url', 'link', 'job url', 'job link', 'posting', 'apply link', 'direct apply link', 'application link', 'job posting'],
   notes: ['notes', 'note', 'comments', 'comment', 'remarks'],
+  appliedAt: ['application date', 'applied date', 'date applied', 'applied on', 'applied at'],
+  interviewAt: ['interview date', 'interview at', 'interview time'],
+  category: ['category', 'track'],
 };
 
 /**
@@ -51,7 +54,7 @@ export const norm = (s: string) => s.trim().toLowerCase().replace(/[_\-]+/g, ' '
 export function toCsv(jobs: JobApplication[]): string {
   return Papa.unparse({
     fields: [...CSV_HEADERS],
-    data: jobs.map((j) => [j.company, j.role, j.reqId ?? '', j.location, j.score === null ? '' : j.score.toFixed(1), j.status, j.url ?? '', j.notes ?? '', j.updatedAt]),
+    data: jobs.map((j) => [j.company, j.role, j.reqId ?? '', j.location, j.score === null ? '' : j.score.toFixed(1), j.status, j.url ?? '', j.notes ?? '', j.appliedAt ?? '', j.interviewAt ?? '', j.category ?? '', j.updatedAt]),
   });
 }
 
@@ -100,6 +103,9 @@ export function parseJobsCsv(text: string): ParsedCsv {
         reqId: get(row, 'reqId'),
         url: get(row, 'url'),
         notes: get(row, 'notes'),
+        appliedAt: get(row, 'appliedAt'),
+        interviewAt: get(row, 'interviewAt'),
+        category: get(row, 'category'),
       }),
     );
   }
@@ -157,6 +163,9 @@ export function mergeImportedJobs(existing: JobApplication[], incoming: JobInput
       reqId: row.reqId ?? match.reqId,
       url: row.url ?? match.url,
       notes: row.notes ?? match.notes,
+      appliedAt: row.appliedAt ?? match.appliedAt,
+      interviewAt: row.interviewAt ?? match.interviewAt,
+      category: row.category ?? match.category,
     };
     const { id: _id, updatedAt: _u, ...current } = match;
     void _id;

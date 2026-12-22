@@ -15,6 +15,9 @@ type FormValues = {
   reqId: string;
   url: string;
   notes: string;
+  appliedAt: string;
+  interviewDate: string;
+  interviewTime: string;
 };
 type Errors = Partial<Record<keyof FormValues, string>>;
 
@@ -28,6 +31,9 @@ function toValues(job?: Partial<JobApplication>): FormValues {
     reqId: job?.reqId ?? '',
     url: job?.url ?? '',
     notes: job?.notes ?? '',
+    appliedAt: job?.appliedAt ?? '',
+    interviewDate: job?.interviewAt?.slice(0, 10) ?? '',
+    interviewTime: job?.interviewAt?.slice(11) ?? '',
   };
 }
 
@@ -42,6 +48,7 @@ export function validate(v: FormValues): Errors {
     else if (score < 1 || score > 5) e.score = 'Score must be between 1 and 5.';
   }
   if (!isJobStatus(v.status)) e.status = 'Choose a status.';
+  if (v.interviewTime && !v.interviewDate) e.interviewDate = 'Add the interview date.';
   if (v.url.trim()) {
     try {
       const u = new URL(v.url.trim());
@@ -94,6 +101,9 @@ export function JobForm({ initial, submitLabel, onSubmit, onCancel, notesRows = 
       reqId: values.reqId,
       url: values.url,
       notes: values.notes,
+      appliedAt: values.appliedAt,
+      interviewAt: values.interviewDate && `${values.interviewDate}${values.interviewTime ? `T${values.interviewTime}` : ''}`,
+      category: initial?.category,
     });
     setSaving(false);
     if (!ok) return;
@@ -167,6 +177,21 @@ export function JobForm({ initial, submitLabel, onSubmit, onCancel, notesRows = 
           <input {...field('url')} type="url" className={inputCls} value={values.url} onChange={(e) => set('url', e.target.value)} placeholder="https://…" />
           {err('url')}
         </div>
+        <div>
+          {label('appliedAt', 'Applied on')}
+          <input {...field('appliedAt')} type="date" className={inputCls} value={values.appliedAt} onChange={(e) => set('appliedAt', e.target.value)} />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            {label('interviewDate', 'Interview date')}
+            <input {...field('interviewDate')} type="date" className={inputCls} value={values.interviewDate} onChange={(e) => set('interviewDate', e.target.value)} />
+            {err('interviewDate')}
+          </div>
+          <div>
+            {label('interviewTime', 'Interview time')}
+            <input {...field('interviewTime')} type="time" className={inputCls} value={values.interviewTime} onChange={(e) => set('interviewTime', e.target.value)} />
+          </div>
+        </div>
       </div>
       <div>
         {label('notes', 'Notes')}
@@ -174,7 +199,7 @@ export function JobForm({ initial, submitLabel, onSubmit, onCancel, notesRows = 
       </div>
       {initial?.sheetStatus && (
         <p className="text-xs text-muted">
-          This job is in your Google Sheet. Change its score, location, link and Req ID there: the next sync replaces them here. Your status and notes are kept.
+          This job is in your Google Sheet. Change its score, location, link, Req ID and application date there: the next sync replaces them here. Your status and notes are kept.
         </p>
       )}
       <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">

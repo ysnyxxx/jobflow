@@ -3,7 +3,7 @@
  * each missing or unknown column is an "issue" the user confirms once. Shared by server and browser.
  */
 
-export const OPTIONAL_COLUMNS = ['status', 'score', 'location', 'url', 'reqId', 'notes'] as const;
+export const OPTIONAL_COLUMNS = ['status', 'score', 'location', 'url', 'reqId', 'notes', 'appliedAt', 'category'] as const;
 export type OptionalColumn = (typeof OPTIONAL_COLUMNS)[number];
 
 /** "missing:score" or "unknown:Salary". */
@@ -18,6 +18,8 @@ const EFFECT: Record<OptionalColumn, { name: string; effect: string }> = {
   url: { name: 'Job link', effect: 'links will not update' },
   reqId: { name: 'Req ID', effect: 'rows are matched by company and role only' },
   notes: { name: 'Notes', effect: 'notes will not update' },
+  appliedAt: { name: 'Application Date', effect: 'follow-up reminders use the confirmation email date, when there is one' },
+  category: { name: 'Category', effect: 'jobs are grouped by title only in the reply rates' },
 };
 
 export function columnIssues(sheet: { missingOptional: OptionalColumn[]; unmapped: string[] }): ColumnIssue[] {

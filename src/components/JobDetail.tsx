@@ -3,9 +3,10 @@
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { AlarmClock, ArrowLeft, Check, ExternalLink, FileQuestion, Trash2 } from 'lucide-react';
+import { AlarmClock, ArrowLeft, Check, ExternalLink, FileQuestion, MailPlus, Trash2 } from 'lucide-react';
 import { deadlineInfo, formatDate, timeAgo } from '@/lib/status';
 import { undoableChange } from '@/lib/undoStatus';
+import DraftDialog from './DraftDialog';
 import ActivityTimeline from './ActivityTimeline';
 import { JobForm } from './JobModal';
 import { useJobs } from './Providers';
@@ -27,6 +28,7 @@ export default function JobDetail() {
   const { jobs, state, updateJob, undoStatus, deleteJob, clearAction } = useJobs();
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [drafting, setDrafting] = useState(false);
 
   if (state === 'loading') return <JobDetailSkeleton />;
 
@@ -60,11 +62,19 @@ export default function JobDetail() {
             <span>Updated {formatDate(job.updatedAt)}</span>
           </div>
         </div>
-        {job.url && (
-          <a href={job.url} target="_blank" rel="noopener noreferrer" className={btnSecondary}>
-            <ExternalLink className="h-4 w-4" aria-hidden /> Open job posting
-          </a>
-        )}
+        <div className="flex shrink-0 flex-wrap gap-2">
+          {job.status !== 'To Apply' && (
+            <button type="button" className={btnSecondary} onClick={() => setDrafting(true)}>
+              <MailPlus className="h-4 w-4" aria-hidden /> Draft email
+            </button>
+          )}
+          {job.url && (
+            <a href={job.url} target="_blank" rel="noopener noreferrer" className={btnSecondary}>
+              <ExternalLink className="h-4 w-4" aria-hidden /> Open job posting
+            </a>
+          )}
+        </div>
+        <DraftDialog job={drafting ? job : null} onClose={() => setDrafting(false)} />
       </header>
 
       {(job.actionRequired || job.lastEventSummary) && (
