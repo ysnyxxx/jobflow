@@ -1,3 +1,5 @@
+import { extractCandidateLinks } from '@/lib/emailLinks';
+import type { CandidateLink } from '@/types/job';
 import { gmail, type gmail_v1 } from '@googleapis/gmail';
 import { cleanEmailText, htmlToText } from '@/lib/emailText';
 import { OAuth2Client } from 'google-auth-library';
@@ -94,6 +96,8 @@ export interface GmailEmail {
   from: string;
   body: string;
   receivedAt: string | null;
+  threadId?: string | null;
+  links?: CandidateLink[];
 }
 
 function decodeBase64Url(data: string): string {
@@ -153,6 +157,8 @@ export async function fetchEmails(refreshToken: string, ids: string[]): Promise<
         subject: header('subject'),
         from: header('from'),
         body: extractBody(data.payload ?? undefined, data.snippet),
+        threadId: data.threadId ?? null,
+        links: extractCandidateLinks(findPart(data.payload ?? undefined, 'text/html'), findPart(data.payload ?? undefined, 'text/plain')),
         receivedAt: data.internalDate ? new Date(Number(data.internalDate)).toISOString() : null,
       };
     } catch (err) {

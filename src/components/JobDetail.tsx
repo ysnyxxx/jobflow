@@ -7,6 +7,7 @@ import { AlarmClock, ArrowLeft, Check, ExternalLink, FileQuestion, MailPlus, Tra
 import { deadlineInfo, formatDate, timeAgo } from '@/lib/status';
 import { undoableChange } from '@/lib/undoStatus';
 import DraftDialog from './DraftDialog';
+import ActionItemLinks from './ActionItemLinks';
 import ActivityTimeline from './ActivityTimeline';
 import { JobForm } from './JobModal';
 import { useJobs } from './Providers';
@@ -77,7 +78,7 @@ export default function JobDetail() {
         <DraftDialog job={drafting ? job : null} onClose={() => setDrafting(false)} />
       </header>
 
-      {(job.actionRequired || job.lastEventSummary) && (
+      {(job.actionRequired || job.actionItem || job.lastEventSummary) && (
         <section aria-label="Latest update" className="rounded-lg border border-line bg-surface p-4 sm:p-5">
           {job.lastEventSummary && (
             <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
@@ -86,13 +87,14 @@ export default function JobDetail() {
               {job.lastAutoUpdatedAt && <span className="text-xs text-subtle">· {timeAgo(job.lastAutoUpdatedAt)}</span>}
             </p>
           )}
-          {job.actionRequired && (
+          {(job.actionRequired || job.actionItem) && (
             <div className="mt-3 flex flex-col gap-3 rounded-md bg-accent-soft p-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-start gap-2">
                 <AlarmClock className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden />
                 <div>
-                  <p className="text-sm font-medium text-fg">{job.actionRequired}</p>
+                  {job.actionRequired && <p className="text-sm font-medium text-fg">{job.actionRequired}</p>}
                   {job.actionDeadline && <p className="text-xs text-muted">{deadlineInfo(job.actionDeadline)?.label}</p>}
+                  {job.actionItem && <ActionItemLinks item={job.actionItem} company={job.company} brief={!!job.actionRequired} className={job.actionRequired ? 'mt-2' : ''} />}
                 </div>
               </div>
               <button type="button" className={btnSecondary} onClick={() => void clearAction(job.id)}>

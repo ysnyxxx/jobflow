@@ -23,6 +23,7 @@ export function undoStatusChange(job: JobApplication, now: string = new Date().t
           lastEventSummary: entry.before?.lastEventSummary,
           actionRequired: entry.before?.actionRequired,
           actionDeadline: entry.before?.actionDeadline,
+          actionItem: entry.before?.actionItem,
           lastAutoUpdatedAt: entry.before?.lastAutoUpdatedAt,
           interviewAt: entry.before ? entry.before.interviewAt : job.interviewAt,
         }

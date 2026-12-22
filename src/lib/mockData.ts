@@ -4,7 +4,7 @@ import { dayOf } from './dates';
 const DAY = 24 * 60 * 60 * 1000;
 
 /** appliedDaysAgo / interviewInDays / reply: the dates behind the reminders and reply rates. */
-type Sample = JobInput & { daysAgo: number; appliedDaysAgo?: number; interviewInDays?: number; reply?: [status: EmailEvent, daysAgo: number][] };
+type Sample = JobInput & { daysAgo: number; appliedDaysAgo?: number; interviewInDays?: number; testInDays?: number; reply?: [status: EmailEvent, daysAgo: number][] };
 
 const SAMPLES: Sample[] = [
   { company: 'Nimbus Labs', role: 'Graduate Software Engineer', reqId: 'NL-2026-014', location: 'Singapore', score: 4.7, status: 'Interview', url: 'https://example.com/jobs/nimbus-grad-swe', notes: 'Technical interview booked. Revise system design basics and React hooks.', category: 'Software', appliedDaysAgo: 12, interviewInDays: 2, reply: [['Interview', 3]], daysAgo: 1 },
@@ -15,7 +15,7 @@ const SAMPLES: Sample[] = [
   { company: 'Northwind Games', role: 'Junior Gameplay Programmer', reqId: 'NWG-GP-12', location: 'Singapore', score: 3.8, status: 'On Hold', url: 'https://example.com/jobs/northwind-gameplay', notes: 'Hiring freeze until Q1 — recruiter will follow up.', category: 'Game Dev', appliedDaysAgo: 20, daysAgo: 9 },
   { company: 'Aurora Cloud', role: 'Graduate Software Engineer — Platform', reqId: 'AC-GSE-2026', location: 'Singapore', score: 4.9, status: 'Offer', url: 'https://example.com/jobs/aurora-platform', notes: 'Verbal offer received. Waiting for written offer and benefits breakdown.', category: 'Software', appliedDaysAgo: 30, reply: [['Interview', 21], ['Offer', 1]], daysAgo: 0 },
   { company: 'Lumen Retail', role: 'Frontend Engineer (React)', reqId: 'LR-FE-44', location: 'Kuala Lumpur, MY', score: 3.4, status: 'Rejected', url: 'https://my.jobstreet.com/', notes: 'Rejected after online assessment. Practise timed DSA questions.', category: 'Software', appliedDaysAgo: 22, reply: [['Assessment', 17], ['Rejected', 12]], daysAgo: 12 },
-  { company: 'Quantix Analytics', role: 'Software Engineer in Test', reqId: 'QX-SET-05', location: 'Remote', score: 4.0, status: 'Assessment', url: 'https://www.linkedin.com/jobs/', notes: 'HackerRank test: 90 minutes, 3 questions.', category: 'QA', appliedDaysAgo: 11, reply: [['Assessment', 6]], daysAgo: 6 },
+  { company: 'Quantix Analytics', role: 'Software Engineer in Test', reqId: 'QX-SET-05', location: 'Remote', score: 4.0, status: 'Assessment', url: 'https://www.linkedin.com/jobs/', notes: 'HackerRank test: 90 minutes, 3 questions.', category: 'QA', appliedDaysAgo: 11, reply: [['Assessment', 6]], testInDays: 3, daysAgo: 6 },
   { company: 'Greenline Energy', role: 'Associate Software Developer', reqId: 'GE-ASD-18', location: 'Johor Bahru, MY', score: 3.2, status: 'To Apply', url: 'https://example.com/jobs/greenline-dev', notes: '', daysAgo: 8 },
   { company: 'Skyport Systems', role: 'Graduate Backend Engineer', reqId: 'SS-BE-77', location: 'Singapore', score: 4.4, status: 'Interview', url: 'https://www.linkedin.com/jobs/', notes: 'Second round with engineering manager. Prepare STAR stories.', category: 'Software', appliedDaysAgo: 18, interviewInDays: -6, reply: [['Interview', 11]], daysAgo: 2 },
   { company: 'Mosaic EdTech', role: 'Unity / XR Developer', reqId: 'ME-XR-03', location: 'Remote (SEA)', score: 3.6, status: 'Rejected', url: 'https://www.linkedin.com/jobs/', notes: 'Position filled internally.', category: 'Game Dev', appliedDaysAgo: 24, reply: [['Rejected', 15]], daysAgo: 15 },
@@ -24,7 +24,7 @@ const SAMPLES: Sample[] = [
 /** Builds the demo dataset with timestamps relative to now so "Recently updated" looks realistic. */
 export function createSampleJobs(now: number = Date.now()): JobApplication[] {
   const day = (daysAgo: number) => dayOf(new Date(now - daysAgo * DAY)) ?? undefined;
-  return SAMPLES.map(({ daysAgo, appliedDaysAgo, interviewInDays, reply, ...job }, i) => {
+  return SAMPLES.map(({ daysAgo, appliedDaysAgo, interviewInDays, testInDays, reply, ...job }, i) => {
     let from: ActivityLogEntry['fromStatus'] = 'Applied';
     const activityLog = reply?.map(([status, ago], n): ActivityLogEntry => {
       const entry: ActivityLogEntry = {
@@ -43,6 +43,17 @@ export function createSampleJobs(now: number = Date.now()): JobApplication[] {
       ...job,
       ...(appliedDaysAgo === undefined ? {} : { appliedAt: day(appliedDaysAgo) }),
       ...(interviewInDays === undefined ? {} : { interviewAt: `${day(-interviewInDays)}T10:00` }),
+      ...(testInDays === undefined
+        ? {}
+        : {
+            actionItem: {
+              type: 'assessment' as const,
+              url: 'https://example.com/assessments/demo',
+              deadline: day(-testInDays) ?? null,
+              summary: 'Coding test, about 60 minutes',
+              gmailUrl: null, // no Gmail in demo mode
+            },
+          }),
       ...(activityLog ? { activityLog } : {}),
       id: `sample-${i + 1}`,
       updatedAt: new Date(now - daysAgo * DAY - i * 60_000).toISOString(),

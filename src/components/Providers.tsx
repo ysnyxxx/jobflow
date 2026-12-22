@@ -505,14 +505,15 @@ function JobsProvider({ children }: { children: ReactNode }) {
   const clearAction = useCallback(
     async (jobId: string) => {
       const current = jobsRef.current.find((j) => j.id === jobId);
-      if (!current?.actionRequired) return false;
+      if (!current || !(current.actionRequired || current.actionItem)) return false;
       const now = new Date().toISOString();
       const job: JobApplication = {
         ...current,
         actionRequired: undefined,
         actionDeadline: undefined,
+        actionItem: undefined,
         updatedAt: now,
-        activityLog: appendLog(current, { source: 'manual', event: 'Action done', summary: `Marked done: ${current.actionRequired}`, timestamp: now }),
+        activityLog: appendLog(current, { source: 'manual', event: 'Action done', summary: `Marked done: ${current.actionRequired ?? current.actionItem?.summary ?? 'email request'}`, timestamp: now }),
       };
       const ok = await guard(async () => {
         mergeJobs(await repo!.update([{ base: current, job }]));

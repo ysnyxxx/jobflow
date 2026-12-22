@@ -1,3 +1,4 @@
+import { gmailThreadUrl } from '@/lib/emailLinks';
 import type { Firestore } from 'firebase-admin/firestore';
 import { runAutoTrack, type AutoTrackOutcome, type ParsedEmailItem } from '@/lib/autoTrackService';
 import { parseEmailWithRules } from '@/lib/emailParser';
@@ -183,14 +184,14 @@ export interface ParsedInbox {
 const EMAIL_ID_PREFIX = 'gmail-';
 
 /** Pre-filters the emails and parses what is left. No reads or writes. */
-export async function parseInbox({ emails, failed: unread }: Pick<FetchedEmails, 'emails' | 'failed'>, parse: Parse): Promise<ParsedInbox> {
+export async function parseInbox({ emails, failed: unread }: Pick<FetchedEmails, 'emails' | 'failed'>, parse: Parse, account?: string | null): Promise<ParsedInbox> {
   const inbox: ParsedInbox = { items: [], filtered: [], deferred: [], failed: [...unread], rulesUsed: 0, warning: null };
   const relevant: GmailEmail[] = [];
   for (const e of emails) {
     if (prefilterEmail(e)) inbox.filtered.push(e.messageId);
     else relevant.push(e);
   }
-  const inputs = relevant.map((e) => ({ id: `${EMAIL_ID_PREFIX}${e.messageId}`, subject: e.subject, from: e.from, body: e.body, receivedAt: e.receivedAt }));
+  const inputs = relevant.map((e) => ({ id: `${EMAIL_ID_PREFIX}${e.messageId}`, subject: e.subject, from: e.from, body: e.body, receivedAt: e.receivedAt, links: e.links, gmailUrl: gmailThreadUrl(e.threadId, account) }));
   const { outcomes, warning } = inputs.length ? await parse(inputs) : { outcomes: [], warning: null };
   outcomes.forEach((o, i) => {
     if (o.kind === 'parsed') {
@@ -312,7 +313,7 @@ async function syncInbox(db: Firestore, uid: string, conn: GmailConnection, pars
   const fresh = queue.filter((id) => !done.has(id));
   const later = fresh.slice(maxEmails);
   const fetched = await fetchEmails(conn.refreshToken, fresh.slice(0, maxEmails));
-  const inbox = await parseInbox(fetched, parse);
+  const inbox = await parseInbox(fetched, parse, conn.connectedEmail);
   inbox.deferred.push(...later);
 
   // Parsing takes a while, so jobs are read only now, in the same transaction that writes them.

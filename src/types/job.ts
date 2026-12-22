@@ -74,9 +74,30 @@ export interface ActivityLogEntry {
   /** The sender's company domain, used to match later emails. */
   emailDomain?: string;
   /** What an email's status change replaced, so undo can bring it back. */
-  before?: Pick<JobApplication, 'lastEventSummary' | 'actionRequired' | 'actionDeadline' | 'lastAutoUpdatedAt' | 'interviewAt'>;
+  before?: Pick<JobApplication, 'lastEventSummary' | 'actionRequired' | 'actionDeadline' | 'actionItem' | 'lastAutoUpdatedAt' | 'interviewAt'>;
   /** This entry is the undo of a status change. */
   undo?: boolean;
+}
+
+export type ActionItemType = 'assessment' | 'form' | 'interview_booking';
+
+/** A page an email asks the user to open. */
+export interface ActionItem {
+  type: ActionItemType;
+  /** Always a link that was in the email. Null when none could be identified. */
+  url: string | null;
+  /** YYYY-MM-DD, or a time limit as written, e.g. "48 hours". */
+  deadline: string | null;
+  summary: string | null;
+  /** The thread in Gmail. Null for pasted emails and demo data. */
+  gmailUrl: string | null;
+}
+
+/** A link found in an email, numbered from 1. */
+export interface CandidateLink {
+  id: number;
+  url: string;
+  text: string;
 }
 
 /** Fields maintained by Auto-Track. Editing the form never clears them. */
@@ -84,6 +105,7 @@ export interface AutoTrackFields {
   lastEventSummary?: string;
   actionRequired?: string;
   actionDeadline?: string; // YYYY-MM-DD
+  actionItem?: ActionItem;
   lastAutoUpdatedAt?: string; // ISO timestamp
   activityLog?: ActivityLogEntry[];
   /** The Notes cell from Google Sheets at the last sync, so notes added in JobFlow can be told apart and kept. */
@@ -99,6 +121,9 @@ export interface EmailInput {
   from: string;
   body: string;
   receivedAt?: string | null; // ISO timestamp
+  /** Used while parsing only; not stored. */
+  links?: CandidateLink[];
+  gmailUrl?: string | null;
 }
 
 /** Structured result of parsing one email, from Gemini or the rule-based fallback. */
@@ -112,6 +137,7 @@ export interface ParsedEmail {
   actionDeadline: string | null; // YYYY-MM-DD
   /** Date of a live interview, with the time when stated. */
   interviewAt?: string | null;
+  actionItem?: ActionItem | null;
   summary: string;
 }
 

@@ -19,6 +19,7 @@ import { fetchParserStatus, parseEmail, type ParseEmailResponse, type ParserStat
 import { deadlineInfo, timeAgo } from '@/lib/status';
 import type { EmailInput, ParserKind, PendingSuggestion } from '@/types/job';
 import GmailSyncCard, { GmailSyncDemoCard } from './GmailSyncCard';
+import ActionItemLinks from './ActionItemLinks';
 import SheetsSyncCard, { SheetsSyncDemoCard } from './SheetsSyncCard';
 import { useJobs } from './Providers';
 import { useToast } from './Toast';
@@ -418,6 +419,7 @@ function PendingItem({ s, selected, onSelect }: { s: PendingSuggestion; selected
         <p className="mt-0.5 text-xs text-subtle">
           “{s.email.subject}” · {s.email.from || 'unknown sender'} · {timeAgo(s.createdAt)}
         </p>
+        {s.parsed.actionItem && <ActionItemLinks item={s.parsed.actionItem} company={s.parsed.company ?? 'Unknown company'} className="mt-3" />}
         <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
           <button type="button" className={btnPrimary} disabled={busy} onClick={() => void act(() => addPendingAsJob(s.id))}>
             <Plus className="h-4 w-4" aria-hidden /> Add as new job

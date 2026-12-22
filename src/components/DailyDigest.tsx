@@ -6,6 +6,7 @@ import { deadlineInfo, timeAgo } from '@/lib/status';
 import { undoableChange } from '@/lib/undoStatus';
 import type { JobApplication } from '@/types/job';
 import { FollowUpList, UpcomingInterviews } from './FollowUps';
+import ActionItemLinks from './ActionItemLinks';
 import { useJobs } from './Providers';
 import { AutoTrackBadge, StatusBadge, undoBtn } from './ui';
 
@@ -30,7 +31,7 @@ export default function DailyDigest({ jobs }: { jobs: JobApplication[] }) {
   const { clearAction, pending, undoStatus } = useJobs();
   const now = new Date();
 
-  const actions = jobs.filter((j) => j.actionRequired && j.status !== 'Rejected').sort(byDeadline);
+  const actions = jobs.filter((j) => (j.actionRequired || j.actionItem) && j.status !== 'Rejected').sort(byDeadline);
   const recent = jobs
     .filter((j) => j.lastAutoUpdatedAt && now.getTime() - new Date(j.lastAutoUpdatedAt).getTime() <= RECENT_WINDOW_MS)
     .sort((a, b) => b.lastAutoUpdatedAt!.localeCompare(a.lastAutoUpdatedAt!));
@@ -80,14 +81,15 @@ export default function DailyDigest({ jobs }: { jobs: JobApplication[] }) {
                       <Link href={`/jobs/${j.id}`} className="rounded text-sm font-medium text-fg hover:text-accent focus-ring">
                         {j.company} · {j.role}
                       </Link>
-                      <p className="mt-0.5 text-sm text-muted">{j.actionRequired}</p>
+                      {j.actionRequired && <p className="mt-0.5 text-sm text-muted">{j.actionRequired}</p>}
                       {due && <p className={`mt-0.5 text-xs ${DEADLINE_TONE[due.tone]}`}>{due.label}</p>}
+                      {j.actionItem && <ActionItemLinks item={j.actionItem} company={j.company} brief={!!j.actionRequired} className="mt-2" />}
                     </div>
                     <button
                       type="button"
                       onClick={() => void clearAction(j.id)}
                       className="focus-ring inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-line px-2 text-xs font-medium text-muted transition-colors hover:bg-surface-2 hover:text-fg"
-                      aria-label={`Mark done: ${j.actionRequired} (${j.company})`}
+                      aria-label={`Mark done: ${j.actionRequired ?? j.actionItem?.summary ?? 'email request'} (${j.company})`}
                     >
                       <Check className="h-3.5 w-3.5" aria-hidden /> Done
                     </button>

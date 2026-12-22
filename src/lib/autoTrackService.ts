@@ -11,6 +11,7 @@ import type {
   PendingSuggestion,
 } from '@/types/job';
 import { dayOf } from './dates';
+import { mergeActionItem } from './emailLinks';
 import { jobsAtSenderDomain, senderDomain } from './emailDomain';
 import { newId } from './ids';
 
@@ -212,6 +213,10 @@ export function applyParsedEmail(
     actionDeadline = undefined;
   }
 
+  let actionItem = job.actionItem;
+  if (parsed.actionItem) actionItem = mergeActionItem(job.actionItem, parsed.actionItem);
+  else if (change || parsed.event === 'Rejected') actionItem = undefined;
+
   const updated: JobApplication = {
     ...job,
     status,
@@ -221,6 +226,7 @@ export function applyParsedEmail(
     interviewAt: parsed.interviewAt ?? job.interviewAt,
     actionRequired,
     actionDeadline,
+    actionItem,
     lastAutoUpdatedAt: now,
     updatedAt: now,
     activityLog: appendLog(job, {
@@ -240,6 +246,7 @@ export function applyParsedEmail(
               lastEventSummary: job.lastEventSummary,
               actionRequired: job.actionRequired,
               actionDeadline: job.actionDeadline,
+              actionItem: job.actionItem,
               lastAutoUpdatedAt: job.lastAutoUpdatedAt,
               interviewAt: job.interviewAt,
             },
@@ -392,6 +399,7 @@ export function autoFieldsFromSuggestion(s: PendingSuggestion, now: string): Aut
     lastEventSummary: s.parsed.summary,
     actionRequired: s.parsed.actionRequired ?? undefined,
     actionDeadline: s.parsed.actionDeadline ?? undefined,
+    actionItem: s.parsed.actionItem ?? undefined,
     lastAutoUpdatedAt: now,
     activityLog: appendLog({}, {
       source: 'email_ai',
@@ -409,6 +417,6 @@ export function autoFieldsFromSuggestion(s: PendingSuggestion, now: string): Aut
 /** Picks the Auto-Track fields off a job, so a form save can keep them. */
 export function pickAutoFields(job: JobApplication | undefined): AutoTrackFields {
   if (!job) return {};
-  const { lastEventSummary, actionRequired, actionDeadline, lastAutoUpdatedAt, activityLog, sheetNotes, sheetStatus, followedUpAt } = job;
-  return { lastEventSummary, actionRequired, actionDeadline, lastAutoUpdatedAt, activityLog, sheetNotes, sheetStatus, followedUpAt };
+  const { lastEventSummary, actionRequired, actionDeadline, actionItem, lastAutoUpdatedAt, activityLog, sheetNotes, sheetStatus, followedUpAt } = job;
+  return { lastEventSummary, actionRequired, actionDeadline, actionItem, lastAutoUpdatedAt, activityLog, sheetNotes, sheetStatus, followedUpAt };
 }

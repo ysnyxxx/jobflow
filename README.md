@@ -136,6 +136,7 @@ Pasted email / Simulate email sync (Sync Center) ──► /api/parse-email ┤ 
 
 - **Parser**: `/api/parse-email` uses Gemini only when `GEMINI_API_KEY` is set *and* the request carries a valid Firebase ID token (verified server-side with `jose` against Google's public keys), optionally limited to `GEMINI_ALLOWED_EMAILS`. Everyone else, including demo visitors and the E2E tests, gets the rule-based parser, so the feature always works and nobody can spend your Gemini quota.
 - **Matching**: an exact Req ID first (also one quoted anywhere in the email), then company + the closest role title, then the company alone if you have exactly one active role there. If the company name matches nothing, the **sender's domain** plus the role is tried (`hr@fdmgroup.com` → *FDM Group Malaysia*). Job boards, recruiting systems and personal mailboxes never count as a company's domain, and anything unclear goes to *Pending review*.
+- **Links**: tests, forms and interview booking pages get a button on the job (*Open Assessment*, *Open Form*, *Book Interview*), with *View in Gmail* as a fallback. The server extracts and numbers the links in each email, and Gemini answers with a number in the same request, so it cannot invent a URL and no extra AI call is made. The prompt contains link wording and host only, not the full URLs, which often contain login codes. Only `http(s)` links are saved, and the destination host is shown next to the button.
 - **Undo**: the latest status change on a job has an **Undo** button (job page and Daily Digest). It restores the previous status and to-do, and the same email or Sheet cell does not apply the change again.
 - **Status changes** only move forward through *Applied → Assessment → Interview → Offer*; *Rejected* and *Offer* always apply. A late "application received" email never undoes an interview.
 - **Duplicates**: every email gets a stable id, so syncing the same email twice changes nothing.
@@ -241,8 +242,9 @@ Each E2E test runs in a fresh browser context, starting from the seeded sample d
 5. **Activity log & Pending review**: the updated job's timeline shows the email and the status change; the unmatched email survives a reload and becomes a new job in one click.
 6. **Paste an email**: the preview shows the parsed fields, the matched job and the status change before anything is saved; applying it updates the job.
 7. **Follow-ups and reply rates**: interviews are pinned, marking a follow-up clears the reminder, a draft can be copied, and rates switch between role type and channel.
+8. **Action links**: the test link opens from the digest, board and job page, *Done* removes it, and *View in Gmail* is offered when there is no link.
 
-Unit tests in `tests/unit` cover the rule-based parser (events, company, role, Req ID, deadline formats), forward-only status rules, matching order, duplicate detection, Gmail sync planning (processed message ids are skipped) and HTML email text extraction. API tests in `tests/api` check that the cron, sync and Gmail routes refuse unauthenticated calls.
+Unit tests in `tests/unit` cover the rule-based parser (events, company, role, Req ID, deadline formats), forward-only status rules, matching order, duplicate detection, Gmail sync planning (processed message ids are skipped), HTML email text extraction, and link extraction (noise, duplicates, unsafe protocols). API tests in `tests/api` check that the cron, sync and Gmail routes refuse unauthenticated calls.
 
 The test server is a production build with `NEXT_PUBLIC_DATA_MODE=local`, so no Firebase project is needed. Note that this overwrites `.next`, so run `npm run build` again before deploying from the same folder.
 

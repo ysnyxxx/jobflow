@@ -7,6 +7,7 @@ import { formatWhen } from '@/lib/dates';
 import { followUpFor, followUpLabel, upcomingInterviews } from '@/lib/followUps';
 import { formatDate } from '@/lib/status';
 import { ScoreBadge } from './ui';
+import ActionItemLinks from './ActionItemLinks';
 import { useJobs } from './Providers';
 
 export default function JobCard({ job, onEdit }: { job: JobApplication; onEdit: (job: JobApplication) => void }) {
@@ -56,6 +57,8 @@ export default function JobCard({ job, onEdit }: { job: JobApplication; onEdit: 
           <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden /> {followUpLabel(followUp)}
         </p>
       )}
+
+      {job.actionItem && job.status !== 'Rejected' && <ActionItemLinks item={job.actionItem} company={job.company} className="mt-3" />}
 
       <div className="mt-3 flex items-center gap-2">
         <label className="sr-only" htmlFor={`status-${job.id}`}>

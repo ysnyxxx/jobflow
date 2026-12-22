@@ -1,3 +1,4 @@
+import { buildActionItem } from './emailLinks';
 import type { EmailEvent, EmailInput, ParsedEmail } from '@/types/job';
 import { cleanEmailText } from './emailText';
 import { PLATFORM_DOMAIN, cleanCompany, cleanRole, looksLikeRole, normalizeJobFields } from './jobFields';
@@ -306,6 +307,8 @@ export function parseEmailWithRules(email: EmailInput, now: Date = new Date()): 
     event,
     actionRequired: actionFor(event, deadline),
     actionDeadline: deadline,
+    // Rules cannot tell which link is the test, so they only point to the email.
+    actionItem: buildActionItem(email, { type: event === 'Assessment' ? 'assessment' : null, deadline, summary: null }),
     summary: event ? SUMMARIES[event] : 'Job-related update',
   };
 }
