@@ -74,7 +74,7 @@ export interface ActivityLogEntry {
   /** The sender's company domain, used to match later emails. */
   emailDomain?: string;
   /** What an email's status change replaced, so undo can bring it back. */
-  before?: Pick<JobApplication, 'lastEventSummary' | 'actionRequired' | 'actionDeadline' | 'actionItem' | 'lastAutoUpdatedAt' | 'interviewAt'>;
+  before?: Pick<JobApplication, 'lastEventSummary' | 'actionRequired' | 'actionDeadline' | 'actionItem' | 'lastAutoUpdatedAt' | 'interviewAt' | 'interviewEvent'>;
   /** This entry is the undo of a status change. */
   undo?: boolean;
 }
@@ -100,12 +100,38 @@ export interface CandidateLink {
   text: string;
 }
 
+export type InterviewStatus = 'confirmed' | 'proposed' | 'rescheduled' | 'cancelled';
+
+/** Details of a live interview. The date in `interviewAt` wins: read both with interviewFor(). */
+export interface InterviewEvent {
+  date: string | null; // YYYY-MM-DD
+  startTime: string | null; // HH:mm in `timezone`
+  endTime: string | null;
+  /** IANA name, or an offset such as "+05:30". */
+  timezone: string;
+  /** Always a link that was in the email. */
+  meetingUrl: string | null;
+  location: string | null;
+  round: string | null;
+  interviewer: string | null;
+  status: InterviewStatus;
+  /** Null for pasted emails and demo data. */
+  gmailUrl: string | null;
+  /** Set once the user has added the interview to Google Calendar. */
+  calendarEventId?: string | null;
+  calendarHtmlLink?: string | null;
+  syncedAt?: string | null; // ISO timestamp
+  /** What was sent to Calendar, to notice later changes. */
+  syncedVersion?: string | null;
+}
+
 /** Fields maintained by Auto-Track. Editing the form never clears them. */
 export interface AutoTrackFields {
   lastEventSummary?: string;
   actionRequired?: string;
   actionDeadline?: string; // YYYY-MM-DD
   actionItem?: ActionItem;
+  interviewEvent?: InterviewEvent;
   lastAutoUpdatedAt?: string; // ISO timestamp
   activityLog?: ActivityLogEntry[];
   /** The Notes cell from Google Sheets at the last sync, so notes added in JobFlow can be told apart and kept. */
@@ -138,6 +164,7 @@ export interface ParsedEmail {
   /** Date of a live interview, with the time when stated. */
   interviewAt?: string | null;
   actionItem?: ActionItem | null;
+  interviewEvent?: InterviewEvent | null;
   summary: string;
 }
 

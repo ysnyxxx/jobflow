@@ -6,7 +6,9 @@ import { CalendarClock, Check, Clock, MailPlus } from 'lucide-react';
 import { formatWhen } from '@/lib/dates';
 import { followUpLabel, followUps, inDays, upcomingInterviews } from '@/lib/followUps';
 import type { JobApplication } from '@/types/job';
+import { interviewFor } from '@/lib/interview';
 import DraftDialog from './DraftDialog';
+import InterviewDetails, { interviewTime } from './InterviewDetails';
 import { useJobs } from './Providers';
 import { btnGhost, undoBtn as smallBtn } from './ui';
 
@@ -32,23 +34,27 @@ export function UpcomingInterviews({ jobs }: { jobs: JobApplication[] }) {
         <span className="font-mono tabular-nums">({items.length})</span>
       </h3>
       <ul className="mt-3 divide-y divide-line" aria-label="Upcoming interviews">
-        {items.map(({ job, when, days }) => (
-          <li key={job.id} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <JobLink job={job} />
-              {when ? (
-                <p className="mt-0.5 text-sm">
-                  <span className="font-medium text-accent">{inDays(days!)}</span> <span className="text-muted">· {formatWhen(when)}</span>
-                </p>
-              ) : (
-                <p className="mt-0.5 text-sm text-muted">No date yet. Open the job to add it.</p>
-              )}
-            </div>
-            <button type="button" className={`${smallBtn} self-start`} onClick={() => setDrafting(job)} aria-label={`Draft email to ${job.company}`}>
-              <MailPlus className="h-3.5 w-3.5" aria-hidden /> Draft email
-            </button>
-          </li>
-        ))}
+        {items.map(({ job, when, days }) => {
+          const event = interviewFor(job);
+          return (
+            <li key={job.id} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <JobLink job={job} />
+                {when ? (
+                  <p className="mt-0.5 text-sm">
+                    <span className="font-medium text-accent">{inDays(days!)}</span> <span className="text-muted">· {(event && interviewTime(event)) ?? formatWhen(when)}</span>
+                  </p>
+                ) : (
+                  event?.status !== 'cancelled' && <p className="mt-0.5 text-sm text-muted">No date yet. Open the job to add it.</p>
+                )}
+                {event && <InterviewDetails job={job} event={event} jobId={job.id} className="mt-1.5" />}
+              </div>
+              <button type="button" className={`${smallBtn} self-start`} onClick={() => setDrafting(job)} aria-label={`Draft email to ${job.company}`}>
+                <MailPlus className="h-3.5 w-3.5" aria-hidden /> Draft email
+              </button>
+            </li>
+          );
+        })}
       </ul>
       <DraftDialog job={drafting} onClose={() => setDrafting(null)} />
     </div>

@@ -17,18 +17,18 @@ export interface GmailStatusResponse {
 
 export type GmailSyncResponse = ({ ok: true } & SyncCounts) | { ok: false; error: string; needsReconnect?: boolean; missing?: string[] };
 
-async function call<T>(path: string, method: 'GET' | 'POST', idToken: string): Promise<T> {
-  const res = await fetch(path, { method, headers: { authorization: `Bearer ${idToken}` }, cache: 'no-store' });
+export async function callApi<T>(path: string, method: 'GET' | 'POST', idToken: string, body?: object): Promise<T> {
+  const res = await fetch(path, { method, headers: { authorization: `Bearer ${idToken}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body && JSON.stringify(body), cache: 'no-store' });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok && !(data && typeof data === 'object' && 'ok' in data)) throw new Error(data.error ?? `Request failed (${res.status})`);
   return data;
 }
 
 export const gmailApi = {
-  status: (t: string) => call<GmailStatusResponse>('/api/gmail/status', 'GET', t),
-  connect: (t: string) => call<{ url: string }>('/api/gmail/connect', 'POST', t),
-  disconnect: (t: string) => call<{ ok: boolean }>('/api/gmail/disconnect', 'POST', t),
-  sync: (t: string) => call<GmailSyncResponse>('/api/sync-emails', 'POST', t),
+  status: (t: string) => callApi<GmailStatusResponse>('/api/gmail/status', 'GET', t),
+  connect: (t: string) => callApi<{ url: string }>('/api/gmail/connect', 'POST', t),
+  disconnect: (t: string) => callApi<{ ok: boolean }>('/api/gmail/disconnect', 'POST', t),
+  sync: (t: string) => callApi<GmailSyncResponse>('/api/sync-emails', 'POST', t),
 };
 
 /** Messages for /sync?gmail=<result> after the OAuth redirect. */

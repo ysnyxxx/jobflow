@@ -1,21 +1,26 @@
 import { connection } from 'next/server';
 import { isAllowedEmail } from '@/lib/server/auth';
+import { calendarPath, exchangeCalendarCode } from '@/lib/server/calendar';
 import { getAdminDb } from '@/lib/server/firebaseAdmin';
 import { exchangeCode, revokeRefreshToken } from '@/lib/server/gmail';
 import { missingGmailSetup } from '@/lib/server/gmailSetup';
 import { paths } from '@/lib/server/gmailSync';
 
-/** Google redirects here after consent. Every outcome returns to /sync?gmail=<result>. */
+/**
+ * Google redirects here after consent, for Gmail and for Calendar. Every outcome returns to
+ * /sync?gmail=<result> or /sync?calendar=<result>.
+ */
 export async function GET(request: Request) {
   await connection(); // per-request only: never prerender this route
   const url = new URL(request.url);
-  const back = (result: string) => Response.redirect(new URL(`/sync?gmail=${result}`, url.origin), 303);
+  const [uid, nonce, kindParam] = (url.searchParams.get('state') ?? '').split('.');
+  const kind = kindParam === 'calendar' ? 'calendar' : 'gmail';
+  const back = (result: string) => Response.redirect(new URL(`/sync?${kind}=${result}`, url.origin), 303);
 
   if (missingGmailSetup().length) return back('not_configured');
   if (url.searchParams.get('error')) return back('denied');
 
   const code = url.searchParams.get('code');
-  const [uid, nonce] = (url.searchParams.get('state') ?? '').split('.');
   if (!code || !uid || !nonce) return back('invalid');
 
   // The state must match the one issued to this user in the last 10 minutes, and works once.
@@ -29,7 +34,9 @@ export async function GET(request: Request) {
     console.error('Gmail callback could not read Firestore (check the service account permissions):', err);
     return back('server_error');
   }
-  if (!state || state.nonce !== nonce || typeof state.expiresAt !== 'number' || state.expiresAt < Date.now()) return back('expired');
+  if (!state || state.nonce !== nonce || (state.kind ?? 'gmail') !== kind || typeof state.expiresAt !== 'number' || state.expiresAt < Date.now()) return back('expired');
+
+  if (kind === 'calendar') return back(await connectCalendar(db, uid, code));
 
   let tokens: { refreshToken: string; email: string };
   try {
@@ -46,13 +53,13 @@ export async function GET(request: Request) {
   const now = new Date().toISOString();
   try {
     const batch = db.batch();
-  batch.set(db.doc(paths.gmail(uid)), {
-    refreshToken: tokens.refreshToken,
-    connectedEmail: tokens.email,
-    connectedAt: now,
-    lastError: null,
-    needsReconnect: false,
-  });
+    batch.set(db.doc(paths.gmail(uid)), {
+      refreshToken: tokens.refreshToken,
+      connectedEmail: tokens.email,
+      connectedAt: now,
+      lastError: null,
+      needsReconnect: false,
+    });
     batch.set(db.collection(paths.connections).doc(uid), { uid, connectedAt: now });
     await batch.commit();
   } catch (err) {
@@ -61,4 +68,25 @@ export async function GET(request: Request) {
     return back('server_error');
   }
   return back('connected');
+}
+
+/** Saves the Calendar token in its own document. The Gmail connection is never read or written. */
+async function connectCalendar(db: FirebaseFirestore.Firestore, uid: string, code: string): Promise<string> {
+  let tokens: Awaited<ReturnType<typeof exchangeCalendarCode>>;
+  try {
+    tokens = await exchangeCalendarCode(code);
+  } catch (err) {
+    console.error('Calendar token exchange failed:', err);
+    return 'failed';
+  }
+  // Not revoked in either case: for the Gmail account, that would also end Gmail sync.
+  if (!isAllowedEmail(tokens.email)) return 'not_allowed';
+  if (!tokens.granted) return 'no_scope';
+  try {
+    await db.doc(calendarPath(uid)).set({ refreshToken: tokens.refreshToken, connectedEmail: tokens.email, connectedAt: new Date().toISOString(), needsReconnect: false });
+  } catch (err) {
+    console.error('Calendar callback could not save the connection:', err);
+    return 'server_error';
+  }
+  return 'connected';
 }

@@ -15,6 +15,7 @@ See [DESIGN.md](DESIGN.md) for the design system: tokens, rationale, accessibili
 
 - **Dashboard (`/`)**: KPI cards (Total Tracked, Applied / Active, Assessments & Interviews, Average Match Score), an interactive status bar chart (click a bar to open that column on the board), and a *Top Priority Roles* table sorted by score.
 - **Follow-ups**: upcoming interviews are pinned at the top of the Daily Digest, followed by applications with no reply for 7 days (overdue at 14) and interviews with no feedback for 5. **Draft email** writes a follow-up or interview confirmation to edit and copy; JobFlow never sends email. **Followed up** restarts the count.
+- **Interviews in Google Calendar**: date, time, round, interviewer and meeting link are read from the email. **Add to Calendar** opens a pre-filled event, or saves it directly once Calendar is connected. See [Google Calendar](#google-calendar).
 - **Reply rates**: reply rate, interview rate and average days to the first reply, by role type or by channel. Counts are shown next to each rate because small groups change quickly. Automatic confirmations do not count as replies.
 - **Kanban board (`/board`)**: seven status columns, a status dropdown on every card (works on touch and keyboard, no drag-only UX), search by company / role / Req ID, multi-select status filter chips (kept in the URL), and sorting by *Score High–Low* or *Recently Updated*.
 - **Add / edit / delete**: accessible modal form (native `<dialog>`: focus trap, Esc to close) with inline validation. The detail page (`/jobs/[id]`) edits every field, including long notes, and asks for confirmation before deleting.
@@ -171,7 +172,7 @@ Security:
 - Only accounts in `GEMINI_ALLOWED_EMAILS` can connect Gmail (an empty list disables Gmail sync), and the Gmail address itself must also be on the list.
 - The refresh token lives in `users/{uid}/private/gmail`. `firestore.rules` blocks all browser access to `private`, `processedEmails` and `gmailConnections`; only the server reads them, through the Firebase Admin SDK.
 - The OAuth `state` carries a one-time nonce stored server-side for 10 minutes. *Disconnect* revokes the grant at Google and deletes the token.
-- The scope is `gmail.readonly`: JobFlow can never send, change or delete mail.
+- The Gmail scope is `gmail.readonly`: JobFlow can never send, change or delete mail.
 
 Setup:
 
@@ -185,6 +186,18 @@ Setup:
 5. Open `/sync`, signed in, and click **Connect Gmail**.
 
 > While the OAuth consent screen is in **Testing** mode, Google expires refresh tokens after 7 days, so the Sync Center will ask you to reconnect about once a week. Moving the app to **In production** without verification avoids that for personal use, at the cost of an "unverified app" warning when you connect.
+
+## Google Calendar
+
+Interview details come from the same Gemini request that classifies the email, so they cost no extra call. Gemini picks the meeting link by number from the links found in the email; JobFlow looks up the exact URL and accepts only `http(s)`. The date stays editable in the form (and in the Sheet), and the calendar event follows it. Times are in `Asia/Kuala_Lumpur` unless the email names another zone, and last one hour unless it gives an end.
+
+- **Without any setup**, *Add to Calendar* opens a pre-filled Google Calendar event that you save yourself.
+- **With Calendar connected** (Sync Center → *Connect Calendar*), *Add to Calendar*, *Update Calendar* and *Remove* change the event directly through `POST /api/calendar/sync`. Nothing is written until you click: the daily sync never touches your calendar. A proposed time is saved as tentative.
+- The event id is stored on the job (`interviewEvent.calendarEventId`) and derived from the interview, so a second click or a retry updates the same event. JobFlow cannot see an invitation the company sent itself, so check for one before adding.
+
+Calendar uses its own consent (`calendar.events`) and its own token in `users/{uid}/private/calendar`; the Gmail token is never changed by it. Google revokes access per app and account, so *Disconnect Calendar* only deletes JobFlow's token while Gmail is connected with the same account, and disconnecting Gmail also removes Calendar access.
+
+Setup, in the Google Cloud project used for Gmail: enable the **Google Calendar API**, and add the scope `.../auth/calendar.events` under *Google Auth Platform → Data access*. The redirect URI and environment variables are the same as for Gmail.
 
 ## Google Sheets sync
 

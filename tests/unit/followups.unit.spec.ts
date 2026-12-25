@@ -183,8 +183,8 @@ test.describe('new dates through sync, storage and undo', () => {
 
   test('Gemini interview dates are checked', () => {
     const raw = { isJobRelated: true, company: 'A', role: 'B', reqId: null, event: 'Interview', actionRequired: null, actionDeadline: null, summary: 's' };
-    expect(sanitizeParsed({ ...raw, interviewAt: '2026-12-28T14:30' }).interviewAt).toBe('2026-12-28T14:30');
-    expect(sanitizeParsed({ ...raw, interviewAt: 'next week' }).interviewAt).toBeNull();
+    expect(sanitizeParsed({ ...raw, interview: { status: 'confirmed', date: '2026-12-28', startTime: '14:30' } }).interviewAt).toBe('2026-12-28T14:30');
+    expect(sanitizeParsed({ ...raw, interview: { status: 'confirmed', date: 'next week', startTime: '14:30' } }).interviewAt).toBeNull();
   });
 
   test('the Sheet fills date and category without an activity entry, and keeps them when a cell is empty', () => {

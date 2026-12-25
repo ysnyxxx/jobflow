@@ -7,6 +7,7 @@ import {
   type PendingSuggestion,
 } from '@/types/job';
 import { actionItemFromUnknown } from './emailLinks';
+import { interviewEventFromUnknown } from './interview';
 import { newId } from './ids';
 
 /*
@@ -43,6 +44,7 @@ function beforeFromUnknown(value: unknown): ActivityLogEntry['before'] {
     actionItem: actionItemFromUnknown(b.actionItem),
     lastAutoUpdatedAt: str(b.lastAutoUpdatedAt),
     interviewAt: str(b.interviewAt),
+    interviewEvent: interviewEventFromUnknown(b.interviewEvent),
   };
 }
 
@@ -94,6 +96,7 @@ export function fromUnknown(id: string, data: Record<string, unknown>): JobAppli
     actionRequired: str(data.actionRequired),
     actionDeadline: str(data.actionDeadline),
     actionItem: actionItemFromUnknown(data.actionItem),
+    interviewEvent: interviewEventFromUnknown(data.interviewEvent),
     lastAutoUpdatedAt: str(data.lastAutoUpdatedAt),
     activityLog: logFromUnknown(data.activityLog),
     sheetNotes: str(data.sheetNotes),
@@ -118,6 +121,7 @@ export function pendingFromUnknown(id: string, data: Record<string, unknown>): P
     actionDeadline: nullableStr(parsed.actionDeadline),
     interviewAt: nullableStr(parsed.interviewAt),
     actionItem: actionItemFromUnknown(parsed.actionItem) ?? null,
+    interviewEvent: interviewEventFromUnknown(parsed.interviewEvent) ?? null,
     summary: typeof parsed.summary === 'string' ? parsed.summary : '',
   };
   return {

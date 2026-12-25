@@ -1,13 +1,13 @@
 import type { ActivityLogEntry, EmailEvent, JobApplication, JobInput } from '@/types/job';
-import { dayOf } from './dates';
+import { TIME_ZONE, dayOf } from './dates';
 
 const DAY = 24 * 60 * 60 * 1000;
 
 /** appliedDaysAgo / interviewInDays / reply: the dates behind the reminders and reply rates. */
-type Sample = JobInput & { daysAgo: number; appliedDaysAgo?: number; interviewInDays?: number; testInDays?: number; reply?: [status: EmailEvent, daysAgo: number][] };
+type Sample = JobInput & { daysAgo: number; appliedDaysAgo?: number; interviewInDays?: number; meeting?: { round: string; interviewer: string }; testInDays?: number; reply?: [status: EmailEvent, daysAgo: number][] };
 
 const SAMPLES: Sample[] = [
-  { company: 'Nimbus Labs', role: 'Graduate Software Engineer', reqId: 'NL-2026-014', location: 'Singapore', score: 4.7, status: 'Interview', url: 'https://example.com/jobs/nimbus-grad-swe', notes: 'Technical interview booked. Revise system design basics and React hooks.', category: 'Software', appliedDaysAgo: 12, interviewInDays: 2, reply: [['Interview', 3]], daysAgo: 1 },
+  { company: 'Nimbus Labs', role: 'Graduate Software Engineer', reqId: 'NL-2026-014', location: 'Singapore', score: 4.7, status: 'Interview', url: 'https://example.com/jobs/nimbus-grad-swe', notes: 'Technical interview booked. Revise system design basics and React hooks.', category: 'Software', appliedDaysAgo: 12, interviewInDays: 2, meeting: { round: 'Technical Interview', interviewer: 'Maya Tan, Engineering Manager' }, reply: [['Interview', 3]], daysAgo: 1 },
   { company: 'Pixelforge Studios', role: 'Unity Developer', reqId: 'PF-UNITY-07', location: 'Kuala Lumpur, MY', score: 4.5, status: 'Assessment', url: 'https://my.jobstreet.com/', notes: 'Take-home: small 2D prototype in Unity within 72h.', category: 'Game Dev', appliedDaysAgo: 10, reply: [['Assessment', 4]], daysAgo: 2 },
   { company: 'Brightpath Fintech', role: 'Software Test Engineer', reqId: 'BPF-QA-221', location: 'Singapore (Hybrid)', score: 4.3, status: 'Applied', url: 'https://my.jobstreet.com/', notes: 'Emphasise Playwright + CI experience.', category: 'QA', appliedDaysAgo: 15, daysAgo: 3 },
   { company: 'Harbour Logistics', role: 'Full-Stack Developer (Graduate)', reqId: 'HL-FS-031', location: 'Penang, MY', score: 3.9, status: 'To Apply', url: 'https://example.com/jobs/harbour-fullstack', notes: 'Tailor resume to Node.js + PostgreSQL.', daysAgo: 4 },
@@ -24,7 +24,7 @@ const SAMPLES: Sample[] = [
 /** Builds the demo dataset with timestamps relative to now so "Recently updated" looks realistic. */
 export function createSampleJobs(now: number = Date.now()): JobApplication[] {
   const day = (daysAgo: number) => dayOf(new Date(now - daysAgo * DAY)) ?? undefined;
-  return SAMPLES.map(({ daysAgo, appliedDaysAgo, interviewInDays, testInDays, reply, ...job }, i) => {
+  return SAMPLES.map(({ daysAgo, appliedDaysAgo, interviewInDays, meeting, testInDays, reply, ...job }, i) => {
     let from: ActivityLogEntry['fromStatus'] = 'Applied';
     const activityLog = reply?.map(([status, ago], n): ActivityLogEntry => {
       const entry: ActivityLogEntry = {
@@ -43,6 +43,21 @@ export function createSampleJobs(now: number = Date.now()): JobApplication[] {
       ...job,
       ...(appliedDaysAgo === undefined ? {} : { appliedAt: day(appliedDaysAgo) }),
       ...(interviewInDays === undefined ? {} : { interviewAt: `${day(-interviewInDays)}T10:00` }),
+      ...(meeting && interviewInDays !== undefined
+        ? {
+            interviewEvent: {
+              date: day(-interviewInDays) ?? null,
+              startTime: '10:00',
+              endTime: '11:00',
+              timezone: TIME_ZONE,
+              meetingUrl: 'https://example.com/meet/demo',
+              location: null,
+              ...meeting,
+              status: 'confirmed' as const,
+              gmailUrl: null, // no Gmail in demo mode
+            },
+          }
+        : {}),
       ...(testInDays === undefined
         ? {}
         : {

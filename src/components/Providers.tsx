@@ -18,6 +18,8 @@ import {
 import { dayOf } from '@/lib/dates';
 import { mergeImportedJobs, type MergeResult } from '@/lib/csv';
 import { createSampleJobs } from '@/lib/mockData';
+import { calendarApi, type CalendarStatusResponse } from '@/lib/calendarClient';
+import { interviewFor } from '@/lib/interview';
 import { undoStatusChange } from '@/lib/undoStatus';
 import type { JobApplication, JobInput, JobStatus, PendingSuggestion } from '@/types/job';
 import { ToastProvider, useToast } from './Toast';
@@ -93,6 +95,14 @@ interface JobsContextValue {
   clearAction: (jobId: string) => Promise<boolean>;
   /** Records that the user sent a follow-up today, which restarts the reminder. */
   markFollowedUp: (jobId: string) => Promise<boolean>;
+  /** Google Calendar access; null until loaded, and in demo mode. */
+  calendar: CalendarStatusResponse | null;
+  loadCalendar: () => Promise<void>;
+  /** Leaves the page for Google's consent screen. */
+  connectCalendar: () => Promise<void>;
+  disconnectCalendar: () => Promise<void>;
+  /** Adds or updates a job's interview in Google Calendar, or removes it. */
+  syncCalendar: (jobId: string, action: 'save' | 'remove') => Promise<boolean>;
 }
 
 const JobsContext = createContext<JobsContextValue | null>(null);
@@ -544,6 +554,75 @@ function JobsProvider({ children }: { children: ReactNode }) {
     [guard, mergeJobs, notify, repo],
   );
 
+  const [calendar, setCalendar] = useState<CalendarStatusResponse | null>(null);
+  const loadCalendar = useCallback(async () => {
+    const token = await getIdToken();
+    setCalendar(token ? await calendarApi.status(token).catch(() => null) : null);
+  }, [getIdToken]);
+
+  // Asked only when there is an interview to add.
+  const hasInterview = repo?.kind === 'firestore' && jobs.some((j) => interviewFor(j) !== null);
+  useEffect(() => {
+    if (!hasInterview) return;
+    let cancelled = false;
+    void getIdToken()
+      .then((token) => (token ? calendarApi.status(token) : null))
+      .catch(() => null)
+      .then((s) => {
+        if (!cancelled) setCalendar(s);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasInterview, getIdToken]);
+
+  const connectCalendar = useCallback(async () => {
+    const token = await getIdToken();
+    if (!token) return;
+    try {
+      const { url } = await calendarApi.connect(token);
+      window.location.assign(url);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not open Google.', 'error');
+    }
+  }, [getIdToken, notify]);
+
+  const disconnectCalendar = useCallback(async () => {
+    const token = await getIdToken();
+    if (!token) return;
+    try {
+      const r = await calendarApi.disconnect(token);
+      if (!r.ok) throw new Error(r.error);
+      notify('Google Calendar disconnected. Events already added stay in your calendar.', 'info');
+    } catch (err) {
+      notify((err instanceof Error && err.message) || 'Could not disconnect Google Calendar.', 'error');
+    }
+    await loadCalendar();
+  }, [getIdToken, loadCalendar, notify]);
+
+  const syncCalendar = useCallback(
+    async (jobId: string, action: 'save' | 'remove') => {
+      const token = await getIdToken();
+      if (!token) return false;
+      try {
+        const r = await calendarApi.sync(token, jobId, action);
+        if (!r.ok) {
+          notify(r.error, 'error');
+          if (r.code === 'not_connected') await loadCalendar();
+          return false;
+        }
+        const current = jobsRef.current.find((j) => j.id === jobId);
+        if (current) mergeJobs([{ ...current, interviewEvent: r.interviewEvent }]);
+        notify(action === 'remove' ? 'Removed from Google Calendar.' : 'Saved to Google Calendar.');
+        return true;
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Could not update Google Calendar.', 'error');
+        return false;
+      }
+    },
+    [getIdToken, loadCalendar, mergeJobs, notify],
+  );
+
   const value = useMemo<JobsContextValue>(
     () => ({
       state,
@@ -574,6 +653,11 @@ function JobsProvider({ children }: { children: ReactNode }) {
       dismissPendingMany,
       clearAction,
       markFollowedUp,
+      calendar: repo?.kind === 'firestore' ? calendar : null,
+      loadCalendar,
+      connectCalendar,
+      disconnectCalendar,
+      syncCalendar,
     }),
     [
       state,
@@ -603,6 +687,11 @@ function JobsProvider({ children }: { children: ReactNode }) {
       dismissPendingMany,
       clearAction,
       markFollowedUp,
+      calendar,
+      loadCalendar,
+      connectCalendar,
+      disconnectCalendar,
+      syncCalendar,
     ],
   );
 

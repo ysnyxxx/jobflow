@@ -19,6 +19,8 @@ import { fetchParserStatus, parseEmail, type ParseEmailResponse, type ParserStat
 import { deadlineInfo, timeAgo } from '@/lib/status';
 import type { EmailInput, ParserKind, PendingSuggestion } from '@/types/job';
 import GmailSyncCard, { GmailSyncDemoCard } from './GmailSyncCard';
+import CalendarCard from './CalendarCard';
+import InterviewDetails from './InterviewDetails';
 import ActionItemLinks from './ActionItemLinks';
 import SheetsSyncCard, { SheetsSyncDemoCard } from './SheetsSyncCard';
 import { useJobs } from './Providers';
@@ -420,6 +422,14 @@ function PendingItem({ s, selected, onSelect }: { s: PendingSuggestion; selected
           “{s.email.subject}” · {s.email.from || 'unknown sender'} · {timeAgo(s.createdAt)}
         </p>
         {s.parsed.actionItem && <ActionItemLinks item={s.parsed.actionItem} company={s.parsed.company ?? 'Unknown company'} className="mt-3" />}
+        {s.parsed.interviewEvent && (
+          <InterviewDetails
+            job={{ company: s.parsed.company ?? 'Unknown company', role: s.parsed.role ?? 'Unknown role', lastEventSummary: s.parsed.summary, actionItem: s.parsed.actionItem ?? undefined }}
+            event={s.parsed.interviewEvent}
+            showTime
+            className="mt-3"
+          />
+        )}
         <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
           <button type="button" className={btnPrimary} disabled={busy} onClick={() => void act(() => addPendingAsJob(s.id))}>
             <Plus className="h-4 w-4" aria-hidden /> Add as new job
@@ -570,6 +580,7 @@ export default function SyncCenter() {
           <div className="grid gap-6 lg:grid-cols-2">
             {mode === 'firestore' ? <SheetsSyncCard /> : <SheetsSyncDemoCard />}
             {mode === 'firestore' ? <GmailSyncCard /> : <GmailSyncDemoCard />}
+            {mode === 'firestore' && <CalendarCard />}
           </div>
         </>
       )}

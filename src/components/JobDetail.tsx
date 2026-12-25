@@ -5,9 +5,11 @@ import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { AlarmClock, ArrowLeft, Check, ExternalLink, FileQuestion, MailPlus, Trash2 } from 'lucide-react';
 import { deadlineInfo, formatDate, timeAgo } from '@/lib/status';
+import { interviewFor } from '@/lib/interview';
 import { undoableChange } from '@/lib/undoStatus';
 import DraftDialog from './DraftDialog';
 import ActionItemLinks from './ActionItemLinks';
+import InterviewDetails from './InterviewDetails';
 import ActivityTimeline from './ActivityTimeline';
 import { JobForm } from './JobModal';
 import { useJobs } from './Providers';
@@ -46,6 +48,8 @@ export default function JobDetail() {
       </div>
     );
   }
+
+  const interview = interviewFor(job);
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -102,6 +106,16 @@ export default function JobDetail() {
               </button>
             </div>
           )}
+        </section>
+      )}
+
+      {interview && (
+        <section aria-labelledby="interview-h" className="rounded-lg border border-line bg-surface p-4 sm:p-5">
+          <h2 id="interview-h" className="font-display text-lg font-semibold">
+            Interview
+          </h2>
+          {!interview.date && interview.status !== 'cancelled' && <p className="mt-1 text-sm text-muted">No date yet. Add it in the form below.</p>}
+          <InterviewDetails job={job} event={interview} jobId={job.id} showTime className="mt-2" />
         </section>
       )}
 

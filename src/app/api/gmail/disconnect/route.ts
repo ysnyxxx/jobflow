@@ -1,5 +1,6 @@
 import { requireGmailUser } from '@/lib/server/auth';
 import { serverError } from '@/lib/server/routeErrors';
+import { calendarPath, readCalendarConnection } from '@/lib/server/calendar';
 import { getAdminDb } from '@/lib/server/firebaseAdmin';
 import { revokeRefreshToken } from '@/lib/server/gmail';
 import { missingGmailSetup, notConfiguredResponse } from '@/lib/server/gmailSetup';
@@ -22,8 +23,11 @@ async function handle(request: Request): Promise<Response> {
 
   const db = getAdminDb()!;
   const conn = await readConnection(db, auth.user.uid);
+  const calendar = await readCalendarConnection(db, auth.user.uid);
   if (conn) await revokeRefreshToken(conn.refreshToken);
   const batch = db.batch();
+  // Google revokes the whole account's access to JobFlow, so a Calendar token of that account no longer works.
+  if (conn && calendar?.connectedEmail.toLowerCase() === conn.connectedEmail.toLowerCase()) batch.delete(db.doc(calendarPath(auth.user.uid)));
   batch.delete(db.doc(paths.gmail(auth.user.uid)));
   batch.delete(db.collection(paths.connections).doc(auth.user.uid));
   await batch.commit();

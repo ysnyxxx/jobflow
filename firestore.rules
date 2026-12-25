@@ -4,7 +4,7 @@ rules_version = '2';
 //   users/{uid}/jobs/{jobId}      tracked applications
 //   users/{uid}/pending/{itemId}  Auto-Track emails waiting for review
 // Server-only data, used through the Firebase Admin SDK (which bypasses these rules):
-//   users/{uid}/private/*         Gmail refresh token, OAuth state, Sheets sync status
+//   users/{uid}/private/*         Gmail and Calendar refresh tokens, OAuth state, Sheets sync status
 //   users/{uid}/processedEmails/* Gmail message ids already synced
 //   gmailConnections/{uid}        users the daily cron syncs from Gmail
 //   sheetConnections/{uid}        users the daily cron syncs from Google Sheets

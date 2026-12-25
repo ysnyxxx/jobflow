@@ -1,5 +1,6 @@
 import type { ActivityLogEntry, JobApplication } from '@/types/job';
 import { appendLog } from './autoTrackService';
+import { restoreInterviewEvent } from './interview';
 
 /** The latest status change, when it can still be undone: it set the current status and is not itself an undo. */
 export function undoableChange(job: JobApplication): ActivityLogEntry | null {
@@ -26,6 +27,7 @@ export function undoStatusChange(job: JobApplication, now: string = new Date().t
           actionItem: entry.before?.actionItem,
           lastAutoUpdatedAt: entry.before?.lastAutoUpdatedAt,
           interviewAt: entry.before ? entry.before.interviewAt : job.interviewAt,
+          interviewEvent: restoreInterviewEvent(job.interviewEvent, entry.before?.interviewEvent),
         }
       : {}),
     status: entry.fromStatus!,

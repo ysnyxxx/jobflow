@@ -50,6 +50,8 @@ export function upcomingInterviews(jobs: JobApplication[], now: Date = new Date(
   const today = dayOf(now)!;
   return jobs
     .filter((j) => j.status === 'Interview' && (!j.interviewAt || j.interviewAt.slice(0, 10) >= today))
+    // A cancelled interview is listed only while its Calendar event still has to be removed.
+    .filter((j) => j.interviewAt || j.interviewEvent?.status !== 'cancelled' || j.interviewEvent.calendarEventId)
     .map((job) => ({ job, when: job.interviewAt ?? null, days: job.interviewAt ? daysBetween(today, job.interviewAt) : null }))
     .sort((a, b) => (a.when ?? '9').localeCompare(b.when ?? '9'));
 }

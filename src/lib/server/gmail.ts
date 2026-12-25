@@ -50,7 +50,7 @@ export function gmailAuthUrl(state: string, loginHint?: string | null): string {
 /** The refresh token was revoked or expired: the user has to connect again. */
 export class GmailAuthError extends Error {}
 
-function isInvalidGrant(err: unknown): boolean {
+export function isInvalidGrant(err: unknown): boolean {
   const e = err as { message?: string; response?: { data?: { error?: string } } };
   return e?.response?.data?.error === 'invalid_grant' || /invalid_grant/i.test(e?.message ?? '');
 }
