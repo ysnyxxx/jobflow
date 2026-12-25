@@ -4,7 +4,7 @@
  * doubtful is kept, because a missed interview invite costs far more than one extra parse.
  */
 
-export type FilterReason = 'job-alert' | 'newsletter' | 'account' | 'digest' | 'reminder';
+export type FilterReason = 'job-alert' | 'newsletter' | 'account' | 'digest' | 'reminder' | 'own';
 
 /** A subject that mentions the user's own application or a hiring stage is never filtered. */
 const KEEP_SUBJECT =
@@ -30,8 +30,18 @@ const RESULT_IN_DIGEST =
 /** Jobstreet's nudge about an application that was started but never submitted. */
 const UNFINISHED_SUBJECT = /\bstill accepting applications\b/i;
 
+/**
+ * Sent by the user. "31 Dec at 11 works for me" is an answer, not the company's confirmation, so
+ * it must never change a job.
+ */
+export function isOwnEmail(from: string, account: string | null | undefined): boolean {
+  const address = (from.match(/<([^<>]+)>\s*$/)?.[1] ?? from).trim().toLowerCase();
+  return Boolean(account) && address === account!.trim().toLowerCase();
+}
+
 /** Why this email can be skipped without parsing, or null when it should be parsed. */
-export function prefilterEmail({ from, subject, body = '' }: { from: string; subject: string; body?: string }): FilterReason | null {
+export function prefilterEmail({ from, subject, body = '' }: { from: string; subject: string; body?: string }, account?: string | null): FilterReason | null {
+  if (isOwnEmail(from, account)) return 'own';
   if (JOBSTREET_SENDER.test(from) && UNFINISHED_SUBJECT.test(subject)) return 'reminder';
   if (JOBSTREET_SENDER.test(from) && DIGEST_SUBJECT.test(subject)) return RESULT_IN_DIGEST.test(body) ? null : 'digest';
   if (KEEP_SUBJECT.test(subject)) return null;

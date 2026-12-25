@@ -393,6 +393,16 @@ test.describe('Gmail sync planning', () => {
     expect(prefilterEmail({ ...digest, from: 'HR <hr@orbit.example>', body: '' })).toBeNull();
   });
 
+  test('the user\'s own replies are never read as a confirmation', () => {
+    const reply = { subject: 'Re: Interview invitation', body: '31 December at 11:00 works for me.' };
+    expect(prefilterEmail({ from: 'Sam Lee <Sam.Lee@gmail.com>', ...reply }, 'sam.lee@gmail.com')).toBe('own');
+    expect(prefilterEmail({ from: 'sam.lee@gmail.com', ...reply }, 'sam.lee@gmail.com')).toBe('own');
+    for (const from of ['HR <hr@orbit.example>', 'Sam Lee <recruiter@gmail.com>', '"sam.lee@gmail.com" <hr@orbit.example>']) {
+      expect(prefilterEmail({ from, ...reply }, 'sam.lee@gmail.com'), from).toBeNull();
+    }
+    expect(prefilterEmail({ from: 'sam.lee@gmail.com', ...reply })).toBeNull();
+  });
+
   test('Jobstreet reminders to finish an application are dropped', () => {
     const from = 'Jobstreet <noreply@e.jobstreet.com>';
     for (const subject of ['Orbit Labs is still accepting applications - don’t forget to submit yours.', 'Orbit Labs and 1 others are still accepting applications - don’t forget to submit yours.']) {

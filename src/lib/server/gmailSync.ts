@@ -188,7 +188,7 @@ export async function parseInbox({ emails, failed: unread }: Pick<FetchedEmails,
   const inbox: ParsedInbox = { items: [], filtered: [], deferred: [], failed: [...unread], rulesUsed: 0, warning: null };
   const relevant: GmailEmail[] = [];
   for (const e of emails) {
-    if (prefilterEmail(e)) inbox.filtered.push(e.messageId);
+    if (prefilterEmail(e, account)) inbox.filtered.push(e.messageId);
     else relevant.push(e);
   }
   const inputs = relevant.map((e) => ({ id: `${EMAIL_ID_PREFIX}${e.messageId}`, subject: e.subject, from: e.from, body: e.body, receivedAt: e.receivedAt, links: e.links, gmailUrl: gmailThreadUrl(e.threadId, account) }));
