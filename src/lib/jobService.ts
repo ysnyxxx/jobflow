@@ -13,7 +13,7 @@ import { normalizeDay, normalizeWhen } from './dates';
 import { newId } from './ids';
 import { mergeJobEdit } from './mergeEdit';
 import { fromUnknown, pendingFromUnknown, toFirestore } from './jobCodec';
-import { createSampleJobs } from './mockData';
+import { createSampleJobs, refreshSamples, sampleStamp, type SampleStamp } from './mockData';
 
 export { newId };
 
@@ -45,6 +45,7 @@ export interface JobRepository {
 
 export const LOCAL_STORAGE_KEY = 'jobflow:jobs:v1';
 export const LOCAL_PENDING_KEY = 'jobflow:pending:v1';
+const LOCAL_SAMPLES_KEY = 'jobflow:samples:v1';
 
 export function buildJob(input: JobInput, id: string = newId()): JobApplication {
   return { ...normalizeInput(input), id, updatedAt: new Date().toISOString() };
@@ -109,20 +110,36 @@ export function createLocalRepository(storageOverride?: Storage): JobRepository 
     }
   };
   const writePending = (items: PendingSuggestion[]) => storage.setItem(LOCAL_PENDING_KEY, JSON.stringify(items));
+  const readStamp = (): SampleStamp | null => {
+    try {
+      const s = JSON.parse(storage.getItem(LOCAL_SAMPLES_KEY) ?? 'null') as SampleStamp | null;
+      return s && typeof s.seededAt === 'string' ? s : null;
+    } catch {
+      return null;
+    }
+  };
   const read = (): JobApplication[] => {
     const raw = storage.getItem(LOCAL_STORAGE_KEY);
     if (raw === null) {
       // First visit: seed realistic demo data so the app is useful immediately.
-      const seeded = createSampleJobs();
+      const now = new Date();
+      const seeded = createSampleJobs(now.getTime());
       storage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(seeded));
+      storage.setItem(LOCAL_SAMPLES_KEY, JSON.stringify(sampleStamp(now)));
       return seeded;
     }
     try {
       const parsed: unknown = JSON.parse(raw);
       if (!Array.isArray(parsed)) return [];
-      return parsed
+      const jobs = parsed
         .map((item) => (item && typeof item === 'object' ? fromUnknown(String((item as { id?: unknown }).id), item as Record<string, unknown>) : null))
         .filter((j): j is JobApplication => j !== null);
+      const now = new Date();
+      const refreshed = refreshSamples(jobs, readStamp(), now);
+      if (!refreshed) return jobs;
+      write(refreshed);
+      storage.setItem(LOCAL_SAMPLES_KEY, JSON.stringify(sampleStamp(now)));
+      return refreshed;
     } catch {
       return [];
     }

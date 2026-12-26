@@ -67,7 +67,7 @@ The UI talks only to the `JobRepository` interface (`list`, `save`, `saveMany`, 
 
 | Situation | Storage |
 | --- | --- |
-| No Firebase env vars | `localStorage` demo mode, seeded with sample data on the first visit |
+| No Firebase env vars | `localStorage` demo mode, seeded with sample data on the first visit. Samples you have not edited are renewed each day, so their dates stay current |
 | Firebase configured, signed in with Google | Firestore `users/{uid}/jobs/{jobId}`; empty at first, with a **Load sample data** button |
 | Firebase configured, "Explore the demo" chosen | `localStorage` demo mode |
 

@@ -7,6 +7,20 @@ import { useJobs } from './Providers';
 import { useToast } from './Toast';
 import { Panel, btnGhost, btnPrimary } from './ui';
 
+/** Shown in demo mode, where interviews still open a pre-filled Google Calendar event. */
+export function CalendarDemoCard() {
+  return (
+    <Panel aria-labelledby="calendar-h" className="p-4 sm:p-5" data-testid="calendar-card">
+      <h2 id="calendar-h" className="flex items-center gap-2 font-display text-lg font-semibold">
+        <CalendarPlus className="h-5 w-5 text-muted" aria-hidden /> Google Calendar
+      </h2>
+      <p className="mt-1 max-w-2xl text-sm text-muted">
+        In demo mode, “Add to Calendar” on an interview opens a pre-filled Google Calendar event. Sign in with Google and connect Calendar to add, update and remove interviews with one click.
+      </p>
+    </Panel>
+  );
+}
+
 /** Sync Center: optional access that lets JobFlow write interviews to Google Calendar. */
 export default function CalendarCard() {
   const { calendar, loadCalendar, connectCalendar, disconnectCalendar } = useJobs();

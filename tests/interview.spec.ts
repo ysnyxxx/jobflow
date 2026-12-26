@@ -47,3 +47,22 @@ test('a cancelled interview is not listed, and offers no calendar link', async (
   await expect(page.getByTestId('daily-digest')).toBeVisible();
   await expect(page.getByTestId('upcoming-interviews').getByText('Nimbus Labs')).toHaveCount(0);
 });
+
+test('a browser with older demo data gets the current samples and keeps its own jobs', async ({ page }) => {
+  await page.goto('/board');
+  await expect(page.getByTestId('board')).toBeVisible();
+  await page.evaluate(() => {
+    const key = 'jobflow:jobs:v1';
+    const jobs = JSON.parse(localStorage.getItem(key)!).filter((j: { id: string }) => j.id !== 'sample-2');
+    for (const j of jobs) delete j.interviewEvent;
+    jobs.push({ ...jobs[0], id: 'mine', company: 'My Own Company' });
+    localStorage.setItem(key, JSON.stringify(jobs));
+    localStorage.removeItem('jobflow:samples:v1'); // saved before samples had a version
+  });
+  await page.reload();
+  await expect(page.getByTestId('job-card').filter({ hasText: 'Nimbus' }).getByRole('link', { name: /Add to Calendar/ })).toBeVisible();
+  await expect(page.getByTestId('job-card').filter({ hasText: 'My Own Company' })).toBeVisible();
+  await expect(page.getByTestId('job-card').filter({ hasText: 'Pixelforge' })).toHaveCount(0); // deleted stays deleted
+  await page.goto('/sync');
+  await expect(page.getByTestId('calendar-card')).toContainText('opens a pre-filled Google Calendar event');
+});

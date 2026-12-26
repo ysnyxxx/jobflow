@@ -21,6 +21,31 @@ const SAMPLES: Sample[] = [
   { company: 'Mosaic EdTech', role: 'Unity / XR Developer', reqId: 'ME-XR-03', location: 'Remote (SEA)', score: 3.6, status: 'Rejected', url: 'https://www.linkedin.com/jobs/', notes: 'Position filled internally.', category: 'Game Dev', appliedDaysAgo: 24, reply: [['Rejected', 15]], daysAgo: 15 },
 ];
 
+/** Raise this when the samples change, so browsers that already have them get the new ones. */
+const SAMPLE_VERSION = 2;
+
+/** When the samples in this browser were created, and from which version. */
+export interface SampleStamp {
+  version: number;
+  seededAt: string; // ISO timestamp
+}
+
+export const sampleStamp = (now: Date): SampleStamp => ({ version: SAMPLE_VERSION, seededAt: now.toISOString() });
+
+/**
+ * Replaces samples from an older version or an earlier day, whose "in 2 days" has gone stale.
+ * Samples edited since, deleted samples and the user's own jobs are left alone. Without a stamp
+ * (saved before stamps existed) edits cannot be told apart, so every sample is replaced once.
+ * Returns null when nothing has to change.
+ */
+export function refreshSamples(jobs: JobApplication[], stamp: SampleStamp | null, now: Date = new Date()): JobApplication[] | null {
+  if (stamp?.version === SAMPLE_VERSION && dayOf(stamp.seededAt) === dayOf(now)) return null;
+  const fresh = new Map(createSampleJobs(now.getTime()).map((j) => [j.id, j]));
+  // An unedited sample still has exactly the time it was created with.
+  const original = stamp && new Map(createSampleJobs(Date.parse(stamp.seededAt)).map((j) => [j.id, j.updatedAt]));
+  return jobs.map((j) => (original && original.get(j.id) !== j.updatedAt ? j : (fresh.get(j.id) ?? j)));
+}
+
 /** Builds the demo dataset with timestamps relative to now so "Recently updated" looks realistic. */
 export function createSampleJobs(now: number = Date.now()): JobApplication[] {
   const day = (daysAgo: number) => dayOf(new Date(now - daysAgo * DAY)) ?? undefined;

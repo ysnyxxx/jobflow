@@ -19,7 +19,7 @@ import { fetchParserStatus, parseEmail, type ParseEmailResponse, type ParserStat
 import { deadlineInfo, timeAgo } from '@/lib/status';
 import type { EmailInput, ParserKind, PendingSuggestion } from '@/types/job';
 import GmailSyncCard, { GmailSyncDemoCard } from './GmailSyncCard';
-import CalendarCard from './CalendarCard';
+import CalendarCard, { CalendarDemoCard } from './CalendarCard';
 import InterviewDetails from './InterviewDetails';
 import ActionItemLinks from './ActionItemLinks';
 import SheetsSyncCard, { SheetsSyncDemoCard } from './SheetsSyncCard';
@@ -580,7 +580,7 @@ export default function SyncCenter() {
           <div className="grid gap-6 lg:grid-cols-2">
             {mode === 'firestore' ? <SheetsSyncCard /> : <SheetsSyncDemoCard />}
             {mode === 'firestore' ? <GmailSyncCard /> : <GmailSyncDemoCard />}
-            {mode === 'firestore' && <CalendarCard />}
+            {mode === 'firestore' ? <CalendarCard /> : <CalendarDemoCard />}
           </div>
         </>
       )}

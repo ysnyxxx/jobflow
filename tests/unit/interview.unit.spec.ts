@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { runAutoTrack } from '../../src/lib/autoTrackService';
 import { buildGoogleCalendarUrl, buildInterviewEvent, calendarEventBody, calendarState, calendarVersion, interviewFor, mergeInterviewEvent, normalizeTimeZone, whenOf } from '../../src/lib/interview';
 import { upcomingInterviews } from '../../src/lib/followUps';
+import { createSampleJobs, refreshSamples, sampleStamp } from '../../src/lib/mockData';
 import { fromUnknown, toFirestore } from '../../src/lib/jobCodec';
 import { eventIdFor, syncInterview, upsertEvent, type CalendarApi } from '../../src/lib/server/calendar';
 import { sanitizeParsed } from '../../src/lib/server/gemini';
@@ -229,4 +230,19 @@ test.describe('Calendar API sync', () => {
     expect(docs['users/u/private/calendar']).toMatchObject({ needsReconnect: true });
     expect(docs['users/u/private/gmail']).toEqual({ refreshToken: 'gmail' });
   });
+});
+
+test('demo samples are renewed daily, except those the visitor edited', () => {
+  const seeded = new Date('2026-12-20T02:00:00Z');
+  const edited = { ...createSampleJobs(seeded.getTime())[1], status: 'Offer' as const, updatedAt: '2026-12-20T03:00:00.000Z' };
+  const jobs = [createSampleJobs(seeded.getTime())[0], edited, job({ id: 'mine' })];
+  expect(refreshSamples(jobs, sampleStamp(seeded), new Date('2026-12-20T09:00:00Z'))).toBeNull();
+  const next = refreshSamples(jobs, sampleStamp(seeded), new Date('2026-12-26T02:00:00Z'))!;
+  expect(next[0].interviewAt).toBe('2026-12-28T10:00');
+  expect(next.slice(1)).toEqual(jobs.slice(1));
+  // The edit also survives later renewals.
+  const later = refreshSamples(next, sampleStamp(new Date('2026-12-26T02:00:00Z')), new Date('2026-12-28T02:00:00Z'))!;
+  expect(later[0].interviewAt).toBe('2026-12-30T10:00');
+  expect(later[1]).toEqual(edited);
+  expect(refreshSamples(jobs, null, new Date('2026-12-20T09:00:00Z'))![1].status).not.toBe('Offer');
 });
